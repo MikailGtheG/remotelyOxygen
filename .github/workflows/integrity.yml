@@ -1,7 +1,7 @@
 name: Transfer and session checks
 on:
   push:
-    branches: [main, fix/transfer-session-integrity]
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -24,6 +24,7 @@ jobs:
           python3 -m venv /tmp/oxy-venv
           /tmp/oxy-venv/bin/pip install playwright
           go build -tags oxyfake -o /tmp/oxy-test ./cmd/oxygen-agent
+          /tmp/oxy-venv/bin/python -I test/local-transfer.py
           /tmp/oxy-venv/bin/python -I test/e2e.py
   windows:
     runs-on: windows-latest

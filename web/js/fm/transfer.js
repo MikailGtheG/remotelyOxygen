@@ -113,7 +113,7 @@ export class Transfer {
   constructor(title) {
     this.ctrl = new AbortController();
     this.title = title;
-    this.ok = 0; this.skipped = 0; this.failed = []; this.failedRel = new Set();
+    this.ok = 0; this.skipped = 0; this.failed = [];
     this.choice = null;
   }
 
@@ -162,7 +162,6 @@ export class Transfer {
         } catch (e) {
           if (isAbort(e)) throw e;
           this.failed.push((t.name || (t.entry && t.entry.name)) + ': ' + e.message);
-          if (t.rel) this.failedRel.add(t.rel);
         }
       }
       if (move && !this.failed.length && !this.skipped) {
@@ -193,7 +192,7 @@ export class Transfer {
         listing.set(t.dstDir, m);
       }
       const m = listing.get(t.dstDir);
-      const old = m && m.get(caseless(t) ? t.name.toLowerCase() : t.name);
+      const old = m.get(caseless(t) ? t.name.toLowerCase() : t.name);
       if (old) {
         if (old.dir) throw new Error('Am Ziel gibt es einen Ordner mit diesem Namen');
         const canResume = old.size < t.size && t.dst.kind !== 'stage';
@@ -204,7 +203,7 @@ export class Transfer {
           if (c.endsWith('All')) this.choice = c;
         }
         if (c === 'cancel') { this.ctrl.abort(); throw new DOMException('abgebrochen', 'AbortError'); }
-        if (c.startsWith('skip')) { this.skipped++; t.result = 'skip'; if (t.rel) this.failedRel.add(t.rel); return; }
+        if (c.startsWith('skip')) { this.skipped++; t.result = 'skip'; return; }
         if (c.startsWith('resume')) offset = old.size;
         overwrite = true;
       }
@@ -218,11 +217,13 @@ export class Transfer {
     }
     signal.throwIfAborted();
     const src = await t.src.read(t.srcPath, offset, this.ctrl.signal);
+    if (src.blob && src.blob.size !== t.size) throw new Error('Größe der Quelle hat sich geändert');
     await t.dst.write(t.dstDir, t.name, src.blob || src.stream, {
       offset, overwrite, mtime: t.mtime, signal: this.ctrl.signal,
       onprogress: (n) => progress(offset + n),
     });
-    listing.delete(t.dstDir);
+    const cached = listing.get(t.dstDir);
+    if (cached) cached.set(caseless(t) ? t.name.toLowerCase() : t.name, { ...t, dir: false });
     dlg.text('„' + t.name + '“ wird geprüft');
     if (!await equalBytes(t.src, t.srcPath, t.dst, dstPath, t.size, signal)) {
       throw new Error('Integritätsprüfung fehlgeschlagen – Quelle bleibt erhalten');
@@ -282,8 +283,8 @@ export async function planSync(mode, A, aDir, B, bDir) {
   }
   const loc = A.kind === 'local' ? A : B.kind === 'local' ? B : null;
   const pathIn = (fs, dir, rel) => relJoin(fs, dir, rel);
-  const split = (fs, dir, rel) => { const p = rel.split('/'); const name = p.pop(); return { dir: relJoin(fs, dir, p.join('/')), name }; };
-  const fileTask = (src, sDir, dst, dDir, e, overwrite) => {
+  const split = (fs, dir, rel) => { const p = rel.split('/'); const name = p.pop(); return { dir: p.length ? relJoin(fs, dir, p.join('/')) : dir, name }; };
+  const fileTask = (src, sDir, dst, dDir, e) => {
     const { dir, name } = split(dst, dDir, e.rel);
     const expected = (dst === B ? tb : ta).get(e.rel);
     return { t: 'file', sync: true, expected, src, srcPath: pathIn(src, sDir, e.rel), dst, dstDir: dir, name, size: e.size, mtime: e.mtime, overwrite: !!expected, rel: e.rel };
@@ -301,7 +302,7 @@ export async function planSync(mode, A, aDir, B, bDir) {
   for (const [rel, a] of ta) {
     const b = tb.get(rel);
     if (!b) {
-      tasks.push(a.dir ? mk(B, bDir, rel) : fileTask(A, aDir, B, bDir, a, true));
+      tasks.push(a.dir ? mk(B, bDir, rel) : fileTask(A, aDir, B, bDir, a));
       if (!a.dir) { s.copyTo++; s.copyToBytes += a.size; }
       continue;
     }
@@ -313,17 +314,16 @@ export async function planSync(mode, A, aDir, B, bDir) {
       c = 1;
     }
     if (c === 0) { s.same++; s.sameBytes += a.size; continue; }
-    if (mode === 'replicate' || c > 0) { tasks.push(fileTask(A, aDir, B, bDir, a, true)); s.syncTo++; s.syncToBytes += a.size; }
-    else { tasks.push(fileTask(B, bDir, A, aDir, b, true)); s.syncFrom++; s.syncFromBytes += b.size; }
+    if (mode === 'replicate' || c > 0) { tasks.push(fileTask(A, aDir, B, bDir, a)); s.syncTo++; s.syncToBytes += a.size; }
+    else { tasks.push(fileTask(B, bDir, A, aDir, b)); s.syncFrom++; s.syncFromBytes += b.size; }
   }
   for (const [rel, b] of tb) {
     if (ta.has(rel)) continue;
-    const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
     if (mode === 'replicate') {
       dels.push({ t: 'delete', fs: B, entry: { ...b, path: pathIn(B, bDir, rel), name: rel.split('/').pop(), dir: b.dir } });
       s.del++; if (!b.dir) s.delBytes += b.size;
     } else {
-      tasks.push(b.dir ? mk(A, aDir, rel) : fileTask(B, bDir, A, aDir, b, true));
+      tasks.push(b.dir ? mk(A, aDir, rel) : fileTask(B, bDir, A, aDir, b));
       if (!b.dir) { s.copyFrom++; s.copyFromBytes += b.size; }
     }
   }

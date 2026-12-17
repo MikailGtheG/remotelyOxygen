@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -208,7 +209,7 @@ func TestCSRFOriginAndRoles(t *testing.T) {
 		t.Fatal("Login admin")
 	}
 	dir := t.TempDir()
-	body := `{"path":"` + dir + `/neu"}`
+	body := `{"path":"` + filepath.ToSlash(dir) + `/neu"}`
 	if r := admin.req("POST", "/api/files/mkdir", body, "", false); r.StatusCode != 403 {
 		t.Errorf("ohne CSRF-Token: %d", r.StatusCode)
 	}
@@ -442,5 +443,20 @@ func TestActivityRequiresCSRF(t *testing.T) {
 	}
 	if r := c.req("POST", "/api/activity", "", "", true); r.StatusCode != 204 {
 		t.Fatalf("activity with token: %d", r.StatusCode)
+	}
+}
+
+func TestBusyTransferPoolAllowsLogout(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	c.login(t, "admin", "richtig-123")
+	for i := 0; i < cap(e.srv.bulk); i++ {
+		e.srv.bulk <- struct{}{}
+	}
+	if r := c.req("GET", "/api/files/tree", "", "", false); r.StatusCode != 429 {
+		t.Fatalf("transfer limit: %d", r.StatusCode)
+	}
+	if r := c.req("POST", "/auth/logout", "", "", true); r.StatusCode != 200 {
+		t.Fatalf("logout blocked: %d", r.StatusCode)
 	}
 }

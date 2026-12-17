@@ -50,10 +50,14 @@ type Server struct {
 	remote   *remote.Remote
 	files    *files.Handler
 	sampler  *sys.Sampler
+	streams  chan struct{}
+	bulk     chan struct{}
 }
 
 func New(o Options) *Server {
 	s := &Server{o: o, sessions: auth.NewStore(), lim: auth.NewLimiter(loginFailMax, loginFailWin)}
+	s.streams = make(chan struct{}, 16)
+	s.bulk = make(chan struct{}, 8)
 	for _, a := range o.Cfg.Allow {
 		if n, err := config.ParseCIDR(a); err == nil {
 			s.allow = append(s.allow, n)
@@ -168,6 +172,23 @@ func (s *Server) require(role string, h handlerFunc) http.HandlerFunc {
 		default:
 			http.Error(w, "Methode nicht erlaubt", http.StatusMethodNotAllowed)
 			return
+		}
+		var pool chan struct{}
+		switch r.URL.Path {
+		case "/api/term", "/api/remote/input", "/api/remote/stream":
+			pool = s.streams
+		case "/api/files/upload", "/api/files/download", "/api/files/tree", "/api/files/find", "/api/files/zip", "/api/files/attr":
+			pool = s.bulk
+		}
+		if pool != nil {
+			select {
+			case pool <- struct{}{}:
+				defer func() { <-pool }()
+			default:
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "Zu viele gleichzeitige Vorgänge", http.StatusTooManyRequests)
+				return
+			}
 		}
 		h(w, r, sess)
 	}
