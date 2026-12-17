@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -161,6 +162,11 @@ func (s *Server) handleTerm(w http.ResponseWriter, r *http.Request, sess *auth.S
 		return
 	}
 	defer ws.Close()
+	stop := context.AfterFunc(sess.Context(), func() { ws.Close() })
+	defer stop()
+	if sess.Context().Err() != nil {
+		return
+	}
 	ip := clientIP(r)
 	s.o.Audit.Write("term.start", sess.Name, ip, map[string]string{"shell": shell})
 	start := time.Now()
@@ -172,12 +178,16 @@ func (s *Server) handleTerm(w http.ResponseWriter, r *http.Request, sess *auth.S
 		"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
 
-func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	if s.remote == nil || r.Method != http.MethodGet {
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
-	s.remote.Stream(w, r)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(sess.Context(), cancel)
+	defer stop()
+	s.remote.Stream(w, r.WithContext(ctx))
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
@@ -190,6 +200,11 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 		return
 	}
 	defer ws.Close()
+	stop := context.AfterFunc(sess.Context(), func() { ws.Close() })
+	defer stop()
+	if sess.Context().Err() != nil {
+		return
+	}
 	// Host-Bildschirmüberwachung: auch Admins können bewusst nur zusehen (?view=1)
 	viewOnly := sess.Role != config.RoleAdmin || r.URL.Query().Get("view") == "1"
 	ip := clientIP(r)

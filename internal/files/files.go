@@ -134,9 +134,12 @@ const MaxTree = 200000
 // Tree listet einen Ordner rekursiv. Verknüpfungen werden nicht verfolgt (keine Schleifen, kein
 // Ausbrechen aus dem gewählten Ordner); nicht lesbare Unterordner werden gezählt und übersprungen.
 func Tree(root string) (out []TreeEntry, skipped int, truncated bool, err error) {
-	fi, err := os.Stat(root)
+	fi, err := os.Lstat(root)
 	if err != nil {
 		return nil, 0, false, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return nil, 0, false, ErrBadPath
 	}
 	if !fi.IsDir() {
 		return []TreeEntry{{Rel: "", Size: fi.Size(), MTime: fi.ModTime()}}, 0, false, nil
@@ -152,7 +155,11 @@ func Tree(root string) (out []TreeEntry, skipped int, truncated bool, err error)
 			}
 			return nil
 		}
-		if p == root || d.Type()&os.ModeSymlink != 0 {
+		if p == root {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 || (!d.IsDir() && !d.Type().IsRegular()) {
+			skipped++
 			return nil
 		}
 		info, ierr := d.Info()

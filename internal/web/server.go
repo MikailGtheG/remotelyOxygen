@@ -191,6 +191,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/oidc/callback", s.handleOIDCCallback)
 	mux.HandleFunc("POST /auth/logout", s.require(view, s.handleLogout))
 
+	mux.HandleFunc("POST /api/activity", s.require(view, func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+		if s.sessions.Get(sess.ID) == nil {
+			http.Error(w, "Sitzung abgelaufen", http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	mux.HandleFunc("GET /api/me", s.require(view, s.handleMe))
 	mux.HandleFunc("GET /api/sys/info", s.require(view, plain(sys.InfoHandler(s.o.Version))))
 	mux.HandleFunc("GET /api/sys/procs", s.require(admin, plain(sys.ProcsHandler)))
