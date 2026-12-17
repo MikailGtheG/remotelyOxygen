@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,5 +32,15 @@ func TestRecentAndReload(t *testing.T) {
 	}
 	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
 		t.Fatalf("Rechte %v", st.Mode().Perm())
+	}
+}
+
+func TestMirror(t *testing.T) {
+	var local, copyLog bytes.Buffer
+	l := New(&local)
+	l.Mirror(&copyLog)
+	l.Write("logout", "user", "localhost", nil)
+	if local.Len() == 0 || !bytes.Equal(local.Bytes(), copyLog.Bytes()) {
+		t.Fatal("collector did not receive the local event")
 	}
 }

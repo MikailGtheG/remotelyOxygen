@@ -157,7 +157,7 @@ func (s *Server) handleTerm(w http.ResponseWriter, r *http.Request, sess *auth.S
 	shell := q.Get("shell")
 	cols, _ := strconv.Atoi(q.Get("c"))
 	rows, _ := strconv.Atoi(q.Get("r"))
-	ws, err := wsock.Upgrade(w, r)
+	ws, err := wsock.Upgrade(w, r.WithContext(sess.Context()))
 	if err != nil {
 		return
 	}
@@ -195,7 +195,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
-	ws, err := wsock.Upgrade(w, r)
+	ws, err := wsock.Upgrade(w, r.WithContext(sess.Context()))
 	if err != nil {
 		return
 	}

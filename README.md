@@ -83,8 +83,27 @@ Der Test-Build (`go build -tags oxyfake ./cmd/oxygen-agent`) enthält einen nach
 
 Aufbau und Schnittstellen: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) · Sicherheitskonzept: [docs/SICHERHEIT.md](docs/SICHERHEIT.md)
 
+### Dateiintegrität und Sitzungen
+
+Der Dateimanager vergleicht vor dem Fortsetzen den vorhandenen Teil und nach dem Schreiben beide Dateien vollständig. Dazu liest er auch die Remote-Datei erneut. Der Netzwerkbedarf steigt entsprechend. Die Prüfung arbeitet blockweise. Für die Wiederaufnahme eines Uploads braucht der Agent vorübergehend Platz für die komplette neue Datei. Das Uploadlimit gilt einschließlich des vorhandenen Teils.
+
+Beim Verschieben entfernt der Dateimanager nur geprüfte Dateien und leere Ordner. Bei unvollständigen Listen, Verknüpfungen oder mehrdeutigen Namen bricht der Abgleich ab. Eine Replikation entfernt überzählige Einträge erst nach erfolgreichen Übertragungen. Diese Vorgänge sind keine Transaktion über den gesamten Ordner. Parallele Änderungen bleiben möglich. Für aktive Datenbanken oder laufende Projekte zuerst einen konsistenten Snapshot erstellen.
+
+Nur gemeldete Benutzereingaben verlängern die Sitzung. Der Browser meldet sie höchstens alle 15 Sekunden. Dashboard-Abfragen und laufende Kopien zählen nicht. Nach 30 Minuten ohne Eingabe oder spätestens nach 12 Stunden endet die Sitzung. Abmeldung und Ablauf schließen auch Terminal, Bildstream und Eingabekanal. Pro Agent können zusammen 16 Terminal-, Bild- und Eingabeverbindungen sowie 8 aufwendige Dateivorgänge gleichzeitig laufen.
+
+### Release prüfen und Audit weiterleiten
+
+Mit OpenSSL 3, GNU Coreutils und einem separat verwahrten Ed25519-Schlüsselpaar lässt sich das Prüfsummenmanifest signieren und vor der Installation prüfen. Den öffentlichen Schlüssel aus einer vertrauenswürdigen, unabhängigen Quelle beziehen. Den privaten Schlüssel außerhalb des Repositorys und des Release-Verzeichnisses aufbewahren.
+
+```sh
+sh deploy/release-signature.sh sign /secure/release-private.pem dist
+sh deploy/release-signature.sh verify /trusted/release-public.pem dist
+```
+
+Die Signatur gehört zum Manifest der vier Binärdateien. Es gibt keine automatische Updateinstallation und keine Authenticode-Signatur. Der optionale Schalter `-audit-stdout` schreibt zusätzlich JSON Lines für einen lokalen Collector. Die Weiterleitung und unveränderbare Aufbewahrung müssen im Zielsystem eingerichtet werden. Die Ausgabe enthält Benutzernamen, IP-Adressen und Pfade.
+
 ### Teststand
 
 - **Go-Tests:** Sitzungen und Abläufe, Rollen, Drosselung, OIDC mit Test-Anbieter (RS256/ES256, 9 Angriffsfälle wie `alg: none`, manipulierte Signatur, falsche Audience, falscher Nonce), Web-Sicherheit (unangemeldet, CSRF, Origin, Rollen, Cookies, Header, Session Fixation, Cross-Site-WebSocket, Login-CSRF bei OIDC), Dateien (Upload-Grenzen, Download-Header, UNC-Pfade), PTY, Prozesse, SendKeys.
-- **Chrome-End-to-End:** 28 Prüfungen über die echte Oberfläche.
+- **Chrome-End-to-End:** Oberflächentests sowie ein separater Test mit echtem Chromium-Dateispeicher (OPFS).
 - **Noch nicht auf echter Hardware getestet:** die Windows-Teile (Anmeldung über `LogonUserW`, GDI-Aufnahme, `SendInput`, ConPTY, Prozess-APIs). Sie sind für amd64/arm64 kompiliert und mit `go vet` geprüft.

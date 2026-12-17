@@ -26,6 +26,7 @@ const ringSize = 500
 type Log struct {
 	mu   sync.Mutex
 	w    io.Writer
+	sink io.Writer
 	ring []Event // die letzten Ereignisse für Dashboard und Journal
 }
 
@@ -85,6 +86,13 @@ func (l *Log) Recent(n int, prefix string) []Event {
 // New schreibt in einen beliebigen Writer (Tests).
 func New(w io.Writer) *Log { return &Log{w: w} }
 
+// Mirror kopiert neue Ereignisse an einen lokalen Log-Collector.
+func (l *Log) Mirror(w io.Writer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sink = w
+}
+
 func (l *Log) Write(action, user, ip string, detail map[string]string) {
 	if l == nil {
 		return
@@ -97,7 +105,13 @@ func (l *Log) Write(action, user, ip string, detail map[string]string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.push(e)
-	if _, err := l.w.Write(append(b, '\n')); err != nil {
+	line := append(b, '\n')
+	if l.sink != nil {
+		if _, err := l.sink.Write(line); err != nil {
+			log.Printf("Audit-Kopie fehlgeschlagen: %v", err)
+		}
+	}
+	if _, err := l.w.Write(line); err != nil {
 		log.Printf("Audit-Log nicht schreibbar: %v", err)
 	}
 }
