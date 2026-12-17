@@ -107,11 +107,11 @@ export class LocalFS {
     if (typeof h.move !== 'function') throw new Error('Umbenennen lokaler Einträge unterstützt dieser Browser nicht');
     await h.move(name);
   }
-  async remove(entry) {
+  async remove(entry, { recursive = true } = {}) {
     if (entry.kind === 'localroot') return this.forgetRoot(entry.path);
     const s = seg(entry.path);
     const dh = await this.dirHandle(s.slice(0, -1).join('/'));
-    await dh.removeEntry(s[s.length - 1], { recursive: true });
+    await dh.removeEntry(s[s.length - 1], { recursive });
   }
   async stat(path) {
     try {
@@ -130,8 +130,8 @@ export class LocalFS {
         if ((await fn({ rel, dir: true, size: 0, mtime: 0, name: h.name })) === false) return false;
         if ((await this.walk(path + '/' + h.name, fn, rel)) === false) return false;
       } else {
-        let size = 0, mtime = 0;
-        try { const f = await h.getFile(); size = f.size; mtime = f.lastModified; } catch (_) { /* gesperrt */ }
+        const f = await h.getFile();
+        const size = f.size, mtime = f.lastModified;
         if ((await fn({ rel, dir: false, size, mtime, name: h.name })) === false) return false;
       }
     }
@@ -157,8 +157,16 @@ export class LocalFS {
 
   // Schreiben aus Blob oder Datenstrom. Der Browser schreibt in eine Zwischendatei und ersetzt erst beim
   // Schließen – ein Abbruch hinterlässt keine halbe Datei.
-  async write(dir, name, src, { offset = 0, onprogress, signal } = {}) {
+  async write(dir, name, src, { overwrite = true, offset = 0, onprogress, signal } = {}) {
     const dh = await this.dirHandle(dir);
+    if (!overwrite) {
+      try {
+        await dh.getFileHandle(name);
+        throw new Error('Zieldatei existiert bereits');
+      } catch (e) {
+        if (e.name !== 'NotFoundError') throw e;
+      }
+    }
     const fh = await dh.getFileHandle(name, { create: true });
     const w = await fh.createWritable({ keepExistingData: offset > 0 });
     try {

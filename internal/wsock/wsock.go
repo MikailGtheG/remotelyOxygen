@@ -4,6 +4,7 @@ package wsock
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
@@ -27,6 +28,7 @@ const (
 )
 
 type Conn struct {
+	ctx    context.Context
 	c      net.Conn
 	br     *bufio.Reader
 	wmu    sync.Mutex
@@ -81,7 +83,7 @@ func Upgrade(w http.ResponseWriter, r *http.Request) (*Conn, error) {
 		conn.Close()
 		return nil, err
 	}
-	return &Conn{c: conn, br: brw.Reader}, nil
+	return &Conn{ctx: r.Context(), c: conn, br: brw.Reader}, nil
 }
 
 func (ws *Conn) Close() error { return ws.c.Close() }
@@ -89,7 +91,7 @@ func (ws *Conn) Close() error { return ws.c.Close() }
 func (ws *Conn) writeFrame(op byte, payload []byte) error {
 	ws.wmu.Lock()
 	defer ws.wmu.Unlock()
-	if ws.closed {
+	if ws.closed || ws.ctx.Err() != nil {
 		return ErrClosed
 	}
 	if op == 0x8 {
@@ -123,6 +125,9 @@ func (ws *Conn) ReadMessage() (int, []byte, error) {
 	var msg []byte
 	msgOp := 0
 	for {
+		if ws.ctx.Err() != nil {
+			return 0, nil, ErrClosed
+		}
 		var h [2]byte
 		if _, err := io.ReadFull(ws.br, h[:]); err != nil {
 			return 0, nil, err
@@ -191,6 +196,9 @@ func (ws *Conn) ReadMessage() (int, []byte, error) {
 			msg = append(msg, payload...)
 		default:
 			return 0, nil, errors.New("ws: unbekannter Opcode")
+		}
+		if ws.ctx.Err() != nil {
+			return 0, nil, ErrClosed
 		}
 		if fin {
 			return msgOp, msg, nil

@@ -92,6 +92,8 @@ function buildNav() {
 // ------------------------------------------------------------------ Anmeldung
 
 async function showLogin(message) {
+  state.me = null;
+  if (cleanup) { cleanup(); cleanup = null; }
   stopMini();
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
@@ -206,6 +208,17 @@ async function start() {
   stopMini();
   miniTimer = setInterval(() => refreshMini().catch(handleError), 4000);
   route();
+}
+
+// Nur echte Eingaben verlängern die Sitzung, kein Dashboard-Polling.
+let lastActivity = -Infinity;
+function reportActivity(event) {
+  if (!event.isTrusted || !state.me || document.hidden || performance.now() - lastActivity < 15000) return;
+  lastActivity = performance.now();
+  api('/api/activity', { method: 'POST' }).catch(handleError);
+}
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'input']) {
+  window.addEventListener(type, reportActivity, { passive: true, capture: true });
 }
 
 window.addEventListener('hashchange', () => { if (state.me) route(); });

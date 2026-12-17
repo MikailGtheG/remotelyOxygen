@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -27,6 +28,9 @@ type Session struct {
 	CSRF     string
 	Created  time.Time
 	lastSeen time.Time
+	ctx      context.Context
+	cancel   context.CancelFunc
+	timer    *time.Timer
 }
 
 type Store struct {
@@ -52,14 +56,29 @@ func Token(n int) string {
 func (s *Store) Create(id Identity) *Session {
 	now := s.now()
 	sess := &Session{Identity: id, ID: Token(32), CSRF: Token(32), Created: now, lastSeen: now}
+	sess.ctx, sess.cancel = context.WithCancel(context.Background())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, v := range s.m {
 		if s.expired(v, now) {
-			delete(s.m, k)
+			s.revokeLocked(k)
 		}
 	}
 	s.m[sess.ID] = sess
+	sess.timer = time.AfterFunc(min(s.Idle, s.Absolute), func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.m[sess.ID] != sess {
+			return
+		}
+		now := s.now()
+		left := min(s.Idle-now.Sub(sess.lastSeen), s.Absolute-now.Sub(sess.Created))
+		if left <= 0 {
+			s.revokeLocked(sess.ID)
+			return
+		}
+		sess.timer.Reset(left)
+	})
 	return sess
 }
 
@@ -68,7 +87,20 @@ func (s *Store) expired(v *Session, now time.Time) bool {
 }
 
 // Get liefert die Sitzung und verlängert den Leerlauf-Ablauf; abgelaufene werden entfernt.
-func (s *Store) Get(id string) *Session {
+func (s *Store) Get(id string) *Session { return s.lookup(id, true) }
+
+// Context endet auch ohne weitere HTTP-Aufrufe bei Ablauf oder Widerruf.
+func (v *Session) Context() context.Context { return v.ctx }
+
+func (s *Store) revokeLocked(id string) {
+	if v := s.m[id]; v != nil {
+		delete(s.m, id)
+		v.timer.Stop()
+		v.cancel()
+	}
+}
+
+func (s *Store) lookup(id string, touch bool) *Session {
 	if id == "" {
 		return nil
 	}
@@ -80,16 +112,18 @@ func (s *Store) Get(id string) *Session {
 		return nil
 	}
 	if s.expired(v, now) {
-		delete(s.m, id)
+		s.revokeLocked(id)
 		return nil
 	}
-	v.lastSeen = now
+	if touch {
+		v.lastSeen = now
+	}
 	return v
 }
 
 func (s *Store) Delete(id string) {
 	s.mu.Lock()
-	delete(s.m, id)
+	s.revokeLocked(id)
 	s.mu.Unlock()
 }
 
@@ -98,7 +132,7 @@ func (s *Store) FromRequest(r *http.Request) *Session {
 	if err != nil {
 		return nil
 	}
-	return s.Get(c.Value)
+	return s.lookup(c.Value, false)
 }
 
 func SetCookie(w http.ResponseWriter, sess *Session) {

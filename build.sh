@@ -11,9 +11,10 @@ echo "== Format & Vet"
 test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: Dateien nicht formatiert"; exit 1; }
 for os in linux windows; do GOOS=$os go vet ./...; done
 go vet -tags oxyfake ./...
-for f in web/js/*.js; do node --check "$f"; done
+for f in web/js/*.js web/js/fm/*.js; do node --check "$f"; done
 
 echo "== Tests"
+node --test test/transfer.test.mjs
 go test -count=1 ./...
 
 echo "== Builds"

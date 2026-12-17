@@ -59,13 +59,14 @@ export class RemoteFS {
     return api('/api/files/delete', { method: 'POST', json: { path: entry.path, recursive, trash } });
   }
   async stat(path) {
-    try { return await api('/api/files/stat?path=' + enc(path)); } catch (e) {
+    try { const d = await api('/api/files/stat?path=' + enc(path)); return { ...d, entry: map(d.entry) }; } catch (e) {
       if (/nicht gefunden/.test(e.message)) return null;
       throw e;
     }
   }
   async tree(entry) {
     const d = await api('/api/files/tree?path=' + enc(entry.path));
+    if (d.skipped) throw new Error('Unvollständige Dateiliste: ' + d.skipped + ' Einträge ausgelassen');
     if (d.truncated) throw new Error('Zu viele Dateien (mehr als 200.000) in „' + entry.name + '“');
     return d.entries.map((e) => ({ rel: e.rel, dir: e.dir, size: e.size, mtime: Date.parse(e.mtime) }));
   }
@@ -105,6 +106,7 @@ export class RemoteFS {
       x.onerror = () => reject(new Error('Verbindung unterbrochen'));
       x.onabort = () => reject(new DOMException('abgebrochen', 'AbortError'));
       if (signal) signal.addEventListener('abort', () => x.abort(), { once: true });
+      signal?.throwIfAborted();
       x.send(offset ? src.slice(offset) : src);
     });
   }

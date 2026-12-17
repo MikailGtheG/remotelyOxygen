@@ -134,9 +134,12 @@ const MaxTree = 200000
 // Tree listet einen Ordner rekursiv. Verknüpfungen werden nicht verfolgt (keine Schleifen, kein
 // Ausbrechen aus dem gewählten Ordner); nicht lesbare Unterordner werden gezählt und übersprungen.
 func Tree(root string) (out []TreeEntry, skipped int, truncated bool, err error) {
-	fi, err := os.Stat(root)
+	fi, err := os.Lstat(root)
 	if err != nil {
 		return nil, 0, false, err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return nil, 0, false, ErrBadPath
 	}
 	if !fi.IsDir() {
 		return []TreeEntry{{Rel: "", Size: fi.Size(), MTime: fi.ModTime()}}, 0, false, nil
@@ -152,7 +155,11 @@ func Tree(root string) (out []TreeEntry, skipped int, truncated bool, err error)
 			}
 			return nil
 		}
-		if p == root || d.Type()&os.ModeSymlink != 0 {
+		if p == root {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 || (!d.IsDir() && !d.Type().IsRegular()) {
+			skipped++
 			return nil
 		}
 		info, ierr := d.Info()
@@ -537,8 +544,8 @@ func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"path": dst, "size": n})
 }
 
-// resume hängt an eine angefangene Datei an („Fortsetzen“). Nur wenn die Datei existiert, eine normale
-// Datei ist und genau offset Bytes groß ist – sonst 409, damit nie etwas Falsches angehängt wird.
+// resume ersetzt das Ziel erst nach vollständiger Übertragung. Bei Fehler bleibt
+// die ursprüngliche Datei erhalten. Das Limit gilt für die gesamte Zieldatei.
 func (h *Handler) resume(w http.ResponseWriter, r *http.Request, dst, off string, mtime time.Time) {
 	offset, err := strconv.ParseInt(off, 10, 64)
 	if err != nil || offset < 0 {
@@ -550,21 +557,52 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request, dst, off string
 		http.Error(w, "Fortsetzen nicht möglich: Zieldatei hat sich geändert", http.StatusConflict)
 		return
 	}
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_APPEND, 0)
+	if offset > h.MaxUpload {
+		http.Error(w, "Datei zu groß", http.StatusRequestEntityTooLarge)
+		return
+	}
+	src, err := os.Open(dst)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, h.MaxUpload))
-	if cerr := f.Close(); err == nil {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".oxygen-resume-*")
+	if err != nil {
+		src.Close()
+		fail(w, err)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	_, err = io.CopyN(tmp, src, offset)
+	src.Close()
+	var n int64
+	if err == nil {
+		n, err = io.Copy(tmp, http.MaxBytesReader(w, r.Body, h.MaxUpload-offset))
+	}
+	if err == nil {
+		err = tmp.Chmod(fi.Mode().Perm())
+	}
+	if cerr := tmp.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil {
+		err = r.Context().Err()
 	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	if !mtime.IsZero() {
-		_ = os.Chtimes(dst, mtime, mtime)
+		_ = os.Chtimes(tmp.Name(), mtime, mtime)
+	}
+	current, err := os.Lstat(dst)
+	if err != nil || !os.SameFile(fi, current) || current.Size() != offset || !current.ModTime().Equal(fi.ModTime()) {
+		http.Error(w, "Zieldatei hat sich geändert", http.StatusConflict)
+		return
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		fail(w, err)
+		return
 	}
 	h.Audit(r, "files.upload", map[string]string{"path": dst, "bytes": fmt.Sprint(n), "resumed_at": off})
 	writeJSON(w, map[string]any{"path": dst, "size": offset + n})

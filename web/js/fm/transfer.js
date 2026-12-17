@@ -1,3 +1,4 @@
+import { equalBytes, checkEntry } from './integrity.js';
 // Übertragung zwischen lokaler und entfernter Seite: Kopieren, Verschieben, Replizieren, Synchronisieren.
 // Fortschritt, Konfliktabfrage (Überschreiben/Fortsetzen/Überspringen) und Abbruch wie im RA-Dateitransfer.
 import { h, fmtBytes, fmtDate, fmtNum } from '../util.js';
@@ -112,7 +113,7 @@ export class Transfer {
   constructor(title) {
     this.ctrl = new AbortController();
     this.title = title;
-    this.ok = 0; this.skipped = 0; this.failed = []; this.failedRel = new Set();
+    this.ok = 0; this.skipped = 0; this.failed = [];
     this.choice = null;
   }
 
@@ -121,7 +122,7 @@ export class Transfer {
     const total = tasks.reduce((s, t) => s + (t.t === 'file' ? t.size : 0), 0);
     let doneBytes = 0;
     const samples = [];
-    const listing = new Map(); // Zielordner → Map(Name → Eintrag)
+    const listing = new Map();
     const bps = () => {
       const now = performance.now();
       while (samples.length > 2 && now - samples[0][0] > 4000) samples.shift();
@@ -137,10 +138,13 @@ export class Transfer {
           if (t.t === 'mkdir') {
             dlg.text('Ordner „' + t.name + '“ wird angelegt …');
             await t.fs.mkdir(t.dir, t.name);
-            listing.set(t.fs.join(t.dir, t.name), listing.get(t.fs.join(t.dir, t.name)) || null);
+            listing.delete(t.fs.join(t.dir, t.name));
           } else if (t.t === 'delete') {
             dlg.text('„' + t.entry.name + '“ wird gelöscht …');
-            await t.fs.remove(t.entry, { recursive: true });
+            if (this.failed.length || this.skipped) break;
+            await checkEntry(t.fs, t.entry.path, t.entry);
+            this.ctrl.signal.throwIfAborted();
+            await t.fs.remove(t.entry, { recursive: false });
           } else {
             await this.copyFile(t, dlg, listing, (n) => {
               dlg.file(n, t.size);
@@ -149,18 +153,23 @@ export class Transfer {
             });
             doneBytes += t.size;
             dlg.total(doneBytes, total, bps());
-            if (move && t.result === 'ok') await t.src.remove({ path: t.srcPath, name: t.name, dir: false }, { recursive: false });
+            if (move && t.result === 'ok') {
+              await checkEntry(t.src, t.srcPath, { ...t, dir: false });
+              this.ctrl.signal.throwIfAborted();
+              await t.src.remove({ path: t.srcPath, name: t.name, dir: false }, { recursive: false });
+            }
           }
         } catch (e) {
           if (isAbort(e)) throw e;
           this.failed.push((t.name || (t.entry && t.entry.name)) + ': ' + e.message);
-          if (t.rel) this.failedRel.add(t.rel);
         }
       }
-      if (move) {
-        for (const e of move.dirs) {
-          const bad = [...this.failedRel].some((r) => r === e.name || r.startsWith(e.name + '/'));
-          if (!bad) await move.fs.remove(e, { recursive: true }).catch((err) => this.failed.push(e.name + ': ' + err.message));
+      if (move && !this.failed.length && !this.skipped) {
+        // Nur geplante, inzwischen leere Ordner, von innen nach außen.
+        for (const t of tasks.filter((x) => x.t === 'mkdir').reverse()) {
+          this.ctrl.signal.throwIfAborted();
+          await move.fs.remove(t.source, { recursive: false })
+            .catch((err) => this.failed.push(t.name + ': ' + err.message));
         }
       }
     } catch (e) {
@@ -179,11 +188,11 @@ export class Transfer {
     if (!t.overwrite) {
       if (!listing.has(t.dstDir)) {
         const m = new Map();
-        try { for (const e of (await t.dst.list(t.dstDir)).entries) m.set(caseless(t) ? e.name.toLowerCase() : e.name, e); } catch (_) { /* neu */ }
+        for (const e of (await t.dst.list(t.dstDir)).entries) m.set(caseless(t) ? e.name.toLowerCase() : e.name, e);
         listing.set(t.dstDir, m);
       }
       const m = listing.get(t.dstDir);
-      const old = m && m.get(caseless(t) ? t.name.toLowerCase() : t.name);
+      const old = m.get(caseless(t) ? t.name.toLowerCase() : t.name);
       if (old) {
         if (old.dir) throw new Error('Am Ziel gibt es einen Ordner mit diesem Namen');
         const canResume = old.size < t.size && t.dst.kind !== 'stage';
@@ -194,21 +203,36 @@ export class Transfer {
           if (c.endsWith('All')) this.choice = c;
         }
         if (c === 'cancel') { this.ctrl.abort(); throw new DOMException('abgebrochen', 'AbortError'); }
-        if (c.startsWith('skip')) { this.skipped++; t.result = 'skip'; if (t.rel) this.failedRel.add(t.rel); return; }
+        if (c.startsWith('skip')) { this.skipped++; t.result = 'skip'; return; }
         if (c.startsWith('resume')) offset = old.size;
         overwrite = true;
       }
     }
+    const dstPath = t.dst.join(t.dstDir, t.name);
+    const signal = this.ctrl.signal;
+    if (t.expected) await checkEntry(t.dst, dstPath, t.expected);
+    if (t.sync) await checkEntry(t.src, t.srcPath, { ...t, dir: false });
+    if (offset && !await equalBytes(t.src, t.srcPath, t.dst, dstPath, offset, signal, true)) {
+      throw new Error('Fortsetzen abgelehnt: Dateiinhalt stimmt nicht überein');
+    }
+    signal.throwIfAborted();
     const src = await t.src.read(t.srcPath, offset, this.ctrl.signal);
+    if (src.blob && src.blob.size !== t.size) throw new Error('Größe der Quelle hat sich geändert');
     await t.dst.write(t.dstDir, t.name, src.blob || src.stream, {
       offset, overwrite, mtime: t.mtime, signal: this.ctrl.signal,
       onprogress: (n) => progress(offset + n),
     });
+    const cached = listing.get(t.dstDir);
+    if (cached) cached.set(caseless(t) ? t.name.toLowerCase() : t.name, { ...t, dir: false });
+    dlg.text('„' + t.name + '“ wird geprüft');
+    if (!await equalBytes(t.src, t.srcPath, t.dst, dstPath, t.size, signal)) {
+      throw new Error('Integritätsprüfung fehlgeschlagen – Quelle bleibt erhalten');
+    }
+    signal.throwIfAborted();
     progress(t.size);
     t.result = 'ok';
     this.ok++;
     // Abgleichstand merken (nur zwischen lokal und entfernt)
-    const dstPath = t.dst.join(t.dstDir, t.name);
     if (t.src.kind === 'local' && t.dst.kind === 'remote') {
       await remember({ path: t.srcPath, size: t.size, mtime: t.mtime }, { path: dstPath, size: t.size, mtime: Math.round(t.mtime) });
     } else if (t.src.kind === 'remote' && t.dst.kind === 'local') {
@@ -231,12 +255,12 @@ export async function planCopy(src, entries, dst, dstDir, onStatus) {
   for (const e of entries) {
     if (e.dir) {
       onStatus && onStatus('Liste der Verzeichnisse von „' + e.name + '“ wird gelesen …');
-      tasks.push({ t: 'mkdir', fs: dst, dir: dstDir, name: e.name, rel: e.name });
+      tasks.push({ t: 'mkdir', fs: dst, source: e, dir: dstDir, name: e.name, rel: e.name });
       for (const it of await src.tree(e)) {
         const parts = it.rel.split('/');
         const name = parts.pop();
         const dDir = relJoin(dst, dstDir, [e.name, ...parts].join('/'));
-        if (it.dir) tasks.push({ t: 'mkdir', fs: dst, dir: dDir, name, rel: e.name + '/' + it.rel });
+        if (it.dir) tasks.push({ t: 'mkdir', fs: dst, source: { path: relJoin(src, e.path, it.rel), name, dir: true }, dir: dDir, name, rel: e.name + '/' + it.rel });
         else tasks.push({ t: 'file', src, srcPath: relJoin(src, e.path, it.rel), dst, dstDir: dDir, name, size: it.size, mtime: it.mtime, rel: e.name + '/' + it.rel });
       }
     } else {
@@ -251,12 +275,19 @@ export async function planCopy(src, entries, dst, dstDir, onStatus) {
 export async function planSync(mode, A, aDir, B, bDir) {
   const tree = async (fs, dir) => new Map((await fs.tree({ path: dir, name: dir, dir: true })).map((e) => [e.rel, e]));
   const [ta, tb] = await Promise.all([tree(A, aDir), tree(B, bDir)]);
+  const names = new Map();
+  for (const rel of [...ta.keys(), ...tb.keys()]) {
+    const key = rel.toLowerCase();
+    if (names.has(key) && names.get(key) !== rel) throw new Error('Mehrdeutige Schreibweise: ' + rel);
+    names.set(key, rel);
+  }
   const loc = A.kind === 'local' ? A : B.kind === 'local' ? B : null;
   const pathIn = (fs, dir, rel) => relJoin(fs, dir, rel);
-  const split = (fs, dir, rel) => { const p = rel.split('/'); const name = p.pop(); return { dir: relJoin(fs, dir, p.join('/')), name }; };
-  const fileTask = (src, sDir, dst, dDir, e, overwrite) => {
+  const split = (fs, dir, rel) => { const p = rel.split('/'); const name = p.pop(); return { dir: p.length ? relJoin(fs, dir, p.join('/')) : dir, name }; };
+  const fileTask = (src, sDir, dst, dDir, e) => {
     const { dir, name } = split(dst, dDir, e.rel);
-    return { t: 'file', src, srcPath: pathIn(src, sDir, e.rel), dst, dstDir: dir, name, size: e.size, mtime: e.mtime, overwrite, rel: e.rel };
+    const expected = (dst === B ? tb : ta).get(e.rel);
+    return { t: 'file', sync: true, expected, src, srcPath: pathIn(src, sDir, e.rel), dst, dstDir: dir, name, size: e.size, mtime: e.mtime, overwrite: !!expected, rel: e.rel };
   };
   const mk = (fs, dDir, rel) => { const { dir, name } = split(fs, dDir, rel); return { t: 'mkdir', fs, dir, name, rel }; };
   const cmp = async (a, b, rel) => {
@@ -271,36 +302,31 @@ export async function planSync(mode, A, aDir, B, bDir) {
   for (const [rel, a] of ta) {
     const b = tb.get(rel);
     if (!b) {
-      tasks.push(a.dir ? mk(B, bDir, rel) : fileTask(A, aDir, B, bDir, a, true));
+      tasks.push(a.dir ? mk(B, bDir, rel) : fileTask(A, aDir, B, bDir, a));
       if (!a.dir) { s.copyTo++; s.copyToBytes += a.size; }
       continue;
     }
-    if (a.dir !== b.dir) {
-      if (mode === 'replicate') {
-        dels.push({ t: 'delete', fs: B, entry: { path: pathIn(B, bDir, rel), name: rel.split('/').pop(), dir: b.dir } });
-        tasks.push(a.dir ? mk(B, bDir, rel) : fileTask(A, aDir, B, bDir, a, true));
-        s.del++; if (!a.dir) { s.copyTo++; s.copyToBytes += a.size; }
-      } else s.conflicts.push(rel);
-      continue;
-    }
+    if (a.dir !== b.dir) throw new Error('Typkonflikt zwischen Datei und Ordner: ' + rel);
     if (a.dir) continue;
-    const c = await cmp(a, b, rel);
+    let c = await cmp(a, b, rel);
+    if (c === 0 && !await equalBytes(A, pathIn(A, aDir, rel), B, pathIn(B, bDir, rel), a.size)) {
+      if (mode !== 'replicate') throw new Error('Gleiche Metadaten, unterschiedliche Inhalte: ' + rel);
+      c = 1;
+    }
     if (c === 0) { s.same++; s.sameBytes += a.size; continue; }
-    if (mode === 'replicate' || c > 0) { tasks.push(fileTask(A, aDir, B, bDir, a, true)); s.syncTo++; s.syncToBytes += a.size; }
-    else { tasks.push(fileTask(B, bDir, A, aDir, b, true)); s.syncFrom++; s.syncFromBytes += b.size; }
+    if (mode === 'replicate' || c > 0) { tasks.push(fileTask(A, aDir, B, bDir, a)); s.syncTo++; s.syncToBytes += a.size; }
+    else { tasks.push(fileTask(B, bDir, A, aDir, b)); s.syncFrom++; s.syncFromBytes += b.size; }
   }
   for (const [rel, b] of tb) {
     if (ta.has(rel)) continue;
-    const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
     if (mode === 'replicate') {
-      if (parent && !ta.has(parent)) continue; // Elternordner wird ohnehin gelöscht
-      dels.push({ t: 'delete', fs: B, entry: { path: pathIn(B, bDir, rel), name: rel.split('/').pop(), dir: b.dir } });
+      dels.push({ t: 'delete', fs: B, entry: { ...b, path: pathIn(B, bDir, rel), name: rel.split('/').pop(), dir: b.dir } });
       s.del++; if (!b.dir) s.delBytes += b.size;
     } else {
-      tasks.push(b.dir ? mk(A, aDir, rel) : fileTask(B, bDir, A, aDir, b, true));
+      tasks.push(b.dir ? mk(A, aDir, rel) : fileTask(B, bDir, A, aDir, b));
       if (!b.dir) { s.copyFrom++; s.copyFromBytes += b.size; }
     }
   }
-  // Löschungen zuerst (Platz, Typwechsel), dann Ordner vor Dateien in Baumreihenfolge
-  return { tasks: [...dels, ...tasks], summary: s };
+  // Erst nach erfolgreicher Prüfung löschen, Kinder vor Eltern.
+  return { tasks: [...tasks, ...dels.reverse()], summary: s };
 }

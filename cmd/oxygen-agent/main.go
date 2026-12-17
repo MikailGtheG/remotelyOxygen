@@ -29,6 +29,7 @@ func main() {
 	dataDir := flag.String("data", config.DefaultDir(), "Verzeichnis für Konfiguration, Zertifikat und Logs")
 	listen := flag.String("listen", "", "Adresse, z. B. :2000 (überschreibt config.json)")
 	initOnly := flag.Bool("init", false, "Konfiguration und Zertifikat anlegen, Fingerabdruck ausgeben, beenden")
+	auditStdout := flag.Bool("audit-stdout", false, "Audit-Ereignisse zusätzlich als JSON Lines auf stdout ausgeben")
 	showVersion := flag.Bool("version", false, "Version anzeigen")
 	flag.Parse()
 	if *showVersion {
@@ -58,6 +59,10 @@ func main() {
 	al, err := audit.Open(filepath.Join(cfg.Dir, "audit.log"))
 	if err != nil {
 		log.Fatalf("Audit-Log: %v", err)
+	}
+
+	if *auditStdout {
+		al.Mirror(os.Stdout)
 	}
 
 	opts := web.Options{Cfg: cfg, Version: version, Audit: al}

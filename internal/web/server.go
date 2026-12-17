@@ -50,10 +50,14 @@ type Server struct {
 	remote   *remote.Remote
 	files    *files.Handler
 	sampler  *sys.Sampler
+	streams  chan struct{}
+	bulk     chan struct{}
 }
 
 func New(o Options) *Server {
 	s := &Server{o: o, sessions: auth.NewStore(), lim: auth.NewLimiter(loginFailMax, loginFailWin)}
+	s.streams = make(chan struct{}, 16)
+	s.bulk = make(chan struct{}, 8)
 	for _, a := range o.Cfg.Allow {
 		if n, err := config.ParseCIDR(a); err == nil {
 			s.allow = append(s.allow, n)
@@ -169,6 +173,23 @@ func (s *Server) require(role string, h handlerFunc) http.HandlerFunc {
 			http.Error(w, "Methode nicht erlaubt", http.StatusMethodNotAllowed)
 			return
 		}
+		var pool chan struct{}
+		switch r.URL.Path {
+		case "/api/term", "/api/remote/input", "/api/remote/stream":
+			pool = s.streams
+		case "/api/files/upload", "/api/files/download", "/api/files/tree", "/api/files/find", "/api/files/zip", "/api/files/attr":
+			pool = s.bulk
+		}
+		if pool != nil {
+			select {
+			case pool <- struct{}{}:
+				defer func() { <-pool }()
+			default:
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "Zu viele gleichzeitige Vorgänge", http.StatusTooManyRequests)
+				return
+			}
+		}
 		h(w, r, sess)
 	}
 }
@@ -191,6 +212,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/oidc/callback", s.handleOIDCCallback)
 	mux.HandleFunc("POST /auth/logout", s.require(view, s.handleLogout))
 
+	mux.HandleFunc("POST /api/activity", s.require(view, func(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+		if s.sessions.Get(sess.ID) == nil {
+			http.Error(w, "Sitzung abgelaufen", http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	mux.HandleFunc("GET /api/me", s.require(view, s.handleMe))
 	mux.HandleFunc("GET /api/sys/info", s.require(view, plain(sys.InfoHandler(s.o.Version))))
 	mux.HandleFunc("GET /api/sys/procs", s.require(admin, plain(sys.ProcsHandler)))

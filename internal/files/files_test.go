@@ -186,6 +186,15 @@ func TestTreeResumeMtimeTrashAttr(t *testing.T) {
 		t.Fatalf("Inhalt nach Fortsetzen: %q", b)
 	}
 
+	h.MaxUpload = 11
+	if w = do(h.UploadHandler, "POST", "/u?dir="+q(work)+"&name=big.bin&offset=10", strings.NewReader("ab")); w.Code != 413 {
+		t.Fatalf("Limit beim Fortsetzen: %d", w.Code)
+	}
+	if b, _ := os.ReadFile(filepath.Join(work, "big.bin")); string(b) != "0123456789" {
+		t.Fatalf("fehlgeschlagene Übertragung hat das Ziel geändert: %q", b)
+	}
+	h.MaxUpload = 1 << 20
+
 	// Suche
 	w = do(h.FindHandler, "GET", "/f?path="+q(work)+"&q=X.T", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"x.txt"`) {

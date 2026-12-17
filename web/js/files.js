@@ -686,7 +686,7 @@ export function filesView(main) {
     if (!ok) return;
     const tr = new Transfer(dir);
     const tasks = await planCopy(srcFs, entries, dstPane.fs, dstPane.path);
-    await tr.run(tasks, { move: move ? { fs: srcFs, dirs } : null });
+    await tr.run(tasks, { move: move ? { fs: srcFs } : null });
     const s = tr.summary(move ? 'verschoben' : 'übertragen');
     toast(s.msg, s.err);
     await dstPane.go(dstPane.path, { keepSel: true }).catch(() => {});
@@ -712,7 +712,7 @@ export function filesView(main) {
     const tr = new Transfer(mode === 'replicate' ? (a === L ? 'Lokal >>sync>> Remote' : 'Remote >>sync>> Lokal') : 'Lokal <<>> Remote');
     await tr.run(tasks);
     const r = tr.summary('übertragen');
-    toast(tr.cancelled ? r.msg : (mode === 'replicate' ? 'Replikation abgeschlossen. ' : 'Synchronisation abgeschlossen. ') + r.msg, r.err);
+    toast(r.err ? r.msg : (mode === 'replicate' ? 'Replikation abgeschlossen. ' : 'Synchronisation abgeschlossen. ') + r.msg, r.err);
     await Promise.all([a.go(a.path, { keepSel: true }), b.go(b.path, { keepSel: true })]).catch(() => {});
   }
 
