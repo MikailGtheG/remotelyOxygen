@@ -1,0 +1,44 @@
+//go:build oxyfake
+
+package main
+
+// Nur im Test-Build (go build -tags oxyfake): Test-Konten aus OXY_TEST_USERS und ein OIDC-Client,
+// der selbstsignierte Test-Anbieter akzeptiert. Nie in Releases.
+
+import (
+	"crypto/tls"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/web"
+)
+
+// OXY_TEST_USERS="admin:passwort:S-1-5-32-544;gast:passwort:S-1-5-21-9"
+func testHooks(o *web.Options) {
+	spec := os.Getenv("OXY_TEST_USERS")
+	if spec == "" {
+		return
+	}
+	log.Print("WARNUNG: Test-Build mit Test-Konten")
+	users := map[string][2]string{}
+	for _, u := range strings.Split(spec, ";") {
+		if p := strings.SplitN(u, ":", 3); len(p) == 3 {
+			users[p[0]] = [2]string{p[1], p[2]}
+		}
+	}
+	o.Password = func(account, pw string) (string, []string, error) {
+		if u, ok := users[account]; ok && u[0] == pw {
+			return `TEST\` + account, []string{u[1]}, nil
+		}
+		return "", nil, errors.New("falsch")
+	}
+}
+
+func oidcHTTPClient() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: os.Getenv("OXY_TEST_INSECURE_OIDC") == "1"}}}
+}

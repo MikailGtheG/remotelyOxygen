@@ -1,0 +1,246 @@
+// Package remote: Fernsteuerung – Bildschirm als MJPEG-Strom, Maus/Tastatur über WebSocket.
+// Berechtigung, Origin und Audit prüft die Web-Schicht vor dem Aufruf.
+package remote
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"hash/crc32"
+	"image/jpeg"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
+	"github.com/MikailGtheG/remotelyOxygen/internal/wsock"
+)
+
+type Remote struct {
+	d    desktop.Desktop
+	cap  *desktop.Capturer
+	inMu sync.Mutex // Eingaben mehrerer Viewer nacheinander ausführen
+}
+
+func New(d desktop.Desktop) *Remote { return &Remote{d: d, cap: desktop.NewCapturer(d)} }
+
+func intParam(s string, def, lo, hi int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return def
+	}
+	return max(lo, min(hi, n))
+}
+
+// Info: Bildschirmgrößen für den Viewer.
+func (rm *Remote) Info() map[string]int {
+	vw, vh, pw, ph := rm.d.Screens()
+	return map[string]int{"w": vw, "h": vh, "pw": pw, "ph": ph}
+}
+
+var crcTable = crc32.MakeTable(crc32.Castagnoli)
+
+// Stream liefert multipart/x-mixed-replace mit JPEG-Bildern. Unveränderte Bilder werden höchstens
+// alle 2 s wiederholt.
+func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	fps := intParam(q.Get("fps"), 15, 1, 30)
+	quality := intParam(q.Get("q"), 70, 20, 95)
+	pct := intParam(q.Get("scale"), 100, 25, 100)
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "Streaming nicht unterstützt", http.StatusInternalServerError)
+		return
+	}
+	rc := http.NewResponseController(w)
+	const boundary = "oxyframe"
+	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte("--" + boundary + "\r\n"))
+	fl.Flush()
+
+	interval := time.Second / time.Duration(fps)
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	var lastSum uint32
+	var lastSent time.Time
+	var buf bytes.Buffer
+	// Chromium zeigt ein Teilbild erst an, wenn der nächste Teil beginnt. Deshalb wird jedes neue Bild
+	// beim nächsten Takt einmal wiederholt – sonst erschiene eine Änderung erst mit dem nächsten Bild.
+	repeat := false
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-tick.C:
+		}
+		img, _, err := rm.cap.Get(interval / 2)
+		if err != nil || img == nil {
+			continue
+		}
+		sum := crc32.Checksum(img.Pix, crcTable)
+		changed := sum != lastSum
+		if !changed && !repeat && time.Since(lastSent) < 2*time.Second {
+			continue
+		}
+		repeat = changed
+		buf.Reset()
+		if err := jpeg.Encode(&buf, desktop.Scale(img, pct), &jpeg.Options{Quality: quality}); err != nil {
+			continue
+		}
+		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		// Boundary direkt nach dem Bild senden, damit Chromium das Bild sofort anzeigt.
+		if _, err := fmt.Fprintf(w, "Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", buf.Len()); err != nil {
+			return
+		}
+		if _, err := w.Write(buf.Bytes()); err != nil {
+			return
+		}
+		if _, err := w.Write([]byte("\r\n--" + boundary + "\r\n")); err != nil {
+			return
+		}
+		fl.Flush()
+		lastSum, lastSent = sum, time.Now()
+	}
+}
+
+type inputMsg struct {
+	T  string `json:"t"`
+	X  int    `json:"x"`
+	Y  int    `json:"y"`
+	Iw int    `json:"iw"`
+	Ih int    `json:"ih"`
+	B  int    `json:"b"`
+	Dx int    `json:"dx"`
+	Dy int    `json:"dy"`
+	C  string `json:"c"`
+	S  string `json:"s"`
+}
+
+// Input verarbeitet Eingaben über eine bereits geprüfte WebSocket-Verbindung.
+// viewOnly: nur Bild, keine Eingaben (Rolle "view").
+func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool) {
+	info, _ := json.Marshal(map[string]any{"t": "hi", "screens": rm.Info(), "viewOnly": viewOnly})
+	_ = ws.WriteText(string(info))
+
+	done := make(chan struct{})
+	defer close(done)
+	go rm.watchSecure(ws, done)
+
+	heldBtn := map[int]bool{}
+	heldKey := map[string]bool{}
+	release := func() {
+		rm.inMu.Lock()
+		defer rm.inMu.Unlock()
+		for b := range heldBtn {
+			rm.d.MouseButton(b, false)
+		}
+		for c := range heldKey {
+			if k, ok := desktop.CodeToScan[c]; ok {
+				rm.d.KeyScan(k.SC, k.Ext, false)
+			}
+		}
+		clear(heldBtn)
+		clear(heldKey)
+	}
+	defer release() // Verbindung weg → nichts bleibt gedrückt hängen
+
+	for {
+		_, raw, err := ws.ReadMessage()
+		if err != nil {
+			return
+		}
+		var m inputMsg
+		if viewOnly || json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		if m.T == "rel" {
+			release()
+			continue
+		}
+		rm.inMu.Lock()
+		switch m.T {
+		case "m":
+			rm.move(m)
+		case "d", "u":
+			if m.B >= 0 && m.B <= 2 {
+				down := m.T == "d"
+				rm.d.MouseButton(m.B, down)
+				if down {
+					heldBtn[m.B] = true
+				} else {
+					delete(heldBtn, m.B)
+				}
+			}
+		case "w":
+			rm.d.Wheel(max(-1200, min(m.Dx, 1200)), max(-1200, min(m.Dy, 1200)))
+		case "kd", "ku":
+			if k, ok := desktop.CodeToScan[m.C]; ok {
+				down := m.T == "kd"
+				rm.d.KeyScan(k.SC, k.Ext, down)
+				if down {
+					heldKey[m.C] = true
+				} else {
+					delete(heldKey, m.C)
+				}
+			}
+		case "txt":
+			if len(m.S) <= 10000 {
+				acts, _ := desktop.ParseKeys(m.S, false)
+				_ = desktop.RunKeys(rm.d, acts)
+			}
+		case "sk":
+			if acts, err := desktop.ParseKeys(m.S, true); err == nil {
+				if err := desktop.RunKeys(rm.d, acts); err != nil {
+					b, _ := json.Marshal(map[string]string{"t": "err", "s": err.Error()})
+					_ = ws.WriteText(string(b))
+				}
+			}
+		}
+		rm.inMu.Unlock()
+	}
+}
+
+// watchSecure meldet Sperrbildschirm/UAC (sicherer Desktop) an den Viewer.
+func (rm *Remote) watchSecure(ws *wsock.Conn, done <-chan struct{}) {
+	last := rm.d.InputDesktopSecure()
+	_ = ws.WriteText(fmt.Sprintf(`{"t":"secure","on":%v}`, last))
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if now := rm.d.InputDesktopSecure(); now != last {
+				last = now
+				if ws.WriteText(fmt.Sprintf(`{"t":"secure","on":%v}`, now)) != nil {
+					return
+				}
+			}
+		}
+	}
+}
+
+// move bildet Viewer-Koordinaten (gemessen im Bild der Größe iw×ih) auf den Desktop ab.
+func (rm *Remote) move(m inputMsg) {
+	vw, vh, pw, ph := rm.d.Screens()
+	if vw <= 0 || vh <= 0 {
+		return
+	}
+	iw, ih := m.Iw, m.Ih
+	if iw <= 0 || ih <= 0 {
+		iw, ih = vw, vh
+	}
+	x, y := max(0, min(m.X, iw-1)), max(0, min(m.Y, ih-1))
+	switch {
+	case iw == vw && ih == vh:
+		rm.d.MouseMove(x, y)
+	case iw == pw && ih == ph:
+		rm.d.MouseMovePrimary(x, y)
+	default:
+		rm.d.MouseMove(x*vw/iw, y*vh/ih)
+	}
+}

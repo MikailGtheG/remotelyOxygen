@@ -1,0 +1,148 @@
+//go:build oxyfake && !windows
+
+package desktop
+
+// Nachgebildeter Desktop für Entwicklung und Tests auf Linux/macOS: zeichnet ein Testbild,
+// Mauszeiger und gedrückte Tasten, und protokolliert alle Eingaben.
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+)
+
+type FakeDesktop struct {
+	mu      sync.Mutex
+	W, H    int // virtueller Desktop
+	PW, PH  int // Hauptbildschirm (links oben im virtuellen Desktop)
+	x, y    int
+	buttons [3]bool
+	Events  []string
+	typed   strings.Builder
+	secure  atomic.Bool
+}
+
+func (f *FakeDesktop) InputDesktopSecure() bool { return f.secure.Load() }
+
+func New() (Desktop, error) {
+	// zwei Monitore nebeneinander: Hauptbildschirm 1280×800 + zweiter 640×800 rechts daneben
+	if os.Getenv("OXY_FAKE_DUAL") == "1" {
+		return &FakeDesktop{W: 1920, H: 800, PW: 1280, PH: 800}, nil
+	}
+	return &FakeDesktop{W: 1280, H: 800, PW: 1280, PH: 800}, nil
+}
+
+func (f *FakeDesktop) Screens() (int, int, int, int) { return f.W, f.H, f.PW, f.PH }
+
+func (f *FakeDesktop) MouseMovePrimary(x, y int) { f.MouseMove(x, y) }
+
+func (f *FakeDesktop) log(format string, a ...any) {
+	f.Events = append(f.Events, fmt.Sprintf(format, a...))
+	if len(f.Events) > 10000 {
+		f.Events = f.Events[5000:]
+	}
+}
+
+func (f *FakeDesktop) Capture() (*image.RGBA, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	img := image.NewRGBA(image.Rect(0, 0, f.W, f.H))
+	bg := color.RGBA{30, 60, 110, 255}
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = bg.R, bg.G, bg.B, 255
+	}
+	// Taskleiste
+	fill(img, 0, f.H-40, f.W, f.H, color.RGBA{20, 20, 20, 255})
+	// gedrückte Maustasten als Felder oben links
+	for i, down := range f.buttons {
+		c := color.RGBA{60, 60, 60, 255}
+		if down {
+			c = color.RGBA{250, 200, 60, 255}
+		}
+		fill(img, 10+i*30, 10, 34+i*30, 34, c)
+	}
+	// Mauszeiger (weißes Dreieck mit schwarzem Rand)
+	for dy := 0; dy < 18; dy++ {
+		for dx := 0; dx <= dy/2+1; dx++ {
+			px, py := f.x+dx, f.y+dy
+			if px < f.W && py < f.H {
+				c := color.RGBA{255, 255, 255, 255}
+				if dx == 0 || dx == dy/2+1 || dy == 17 {
+					c = color.RGBA{0, 0, 0, 255}
+				}
+				img.SetRGBA(px, py, c)
+			}
+		}
+	}
+	return img, nil
+}
+
+func fill(img *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+}
+
+func (f *FakeDesktop) MouseMove(x, y int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.x, f.y = x, y
+	f.log("move %d,%d", x, y)
+}
+
+func (f *FakeDesktop) MouseButton(b int, down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if b >= 0 && b < 3 {
+		f.buttons[b] = down
+	}
+	f.log("btn %d %v", b, down)
+}
+
+func (f *FakeDesktop) Wheel(dx, dy int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log("wheel %d,%d", dx, dy)
+}
+
+func (f *FakeDesktop) Key(vk uint16, down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log("vk %02X %v", vk, down)
+}
+
+func (f *FakeDesktop) KeyScan(sc uint16, ext bool, down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log("sc %02X ext=%v %v", sc, ext, down)
+}
+
+func (f *FakeDesktop) Unicode(r rune) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typed.WriteRune(r)
+	f.log("char %q", r)
+}
+
+func (f *FakeDesktop) SecureAttention() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log("CAD")
+	return nil
+}
+
+// Snapshot liefert eine Kopie des Ereignisprotokolls (für Tests und /re/_events im Testmodus).
+func (f *FakeDesktop) Snapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string{}, f.Events...)
+}
+
+// SetSecure simuliert Sperrbildschirm/UAC (Tests).
+func (f *FakeDesktop) SetSecure(on bool) { f.secure.Store(on) }

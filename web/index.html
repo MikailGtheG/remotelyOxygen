@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>remotelyOxygen</title>
+<link rel="icon" href="/img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/style.css">
+<script type="module" src="/js/app.js"></script>
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="login-form" class="card" autocomplete="on">
+    <div class="brand"><img src="/img/icon.svg" alt=""><span>remotely<b>Oxygen</b></span></div>
+    <p id="login-host" class="muted"></p>
+    <p id="login-error" class="error hidden" role="alert"></p>
+    <div id="login-password" class="hidden">
+      <label>Windows-Konto<input id="login-user" name="username" autocomplete="username" placeholder="DOMÄNE\name oder name" required></label>
+      <label>Passwort<input id="login-pass" name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Anmelden</button>
+    </div>
+    <div id="login-sep" class="sep hidden"><span>oder</span></div>
+    <a id="login-oidc" class="button hidden" href="/auth/oidc/start">Anmelden mit SSO</a>
+  </form>
+</div>
+
+<div id="app" class="app hidden">
+  <nav class="side">
+    <div class="brand"><img src="/img/icon.svg" alt=""><span>remotely<b>Oxygen</b></span></div>
+    <a href="#/" data-view="overview">Übersicht</a>
+    <a href="#/remote" data-view="remote" data-feature="remote">Fernsteuerung</a>
+    <a href="#/files" data-view="files" data-feature="files">Dateien</a>
+    <a href="#/term" data-view="term" data-feature="shells">Terminal</a>
+    <a href="#/procs" data-view="procs" data-feature="procs">Prozesse</a>
+    <div class="grow"></div>
+    <div class="me"><span id="me-name"></span><span id="me-role" class="badge"></span></div>
+    <button id="logout" class="link">Abmelden</button>
+  </nav>
+  <main id="main"></main>
+</div>
+<div id="toast" class="toast hidden" role="status"></div>
+</body>
+</html>

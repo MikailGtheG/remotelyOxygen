@@ -1,0 +1,4 @@
+dist/
+oxygen-data/
+test/*.png
+__pycache__/

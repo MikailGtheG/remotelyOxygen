@@ -1,0 +1,29 @@
+# systemd-Unit für den remotelyOxygen-Agenten (Linux).
+# Installation:
+#   sudo install -m 0755 oxygen-agent-linux-amd64 /usr/local/bin/oxygen-agent
+#   sudo install -m 0644 oxygen-agent.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now oxygen-agent
+# Danach in /var/lib/remotelyoxygen/config.json den Abschnitt "oidc" eintragen (Linux: Anmeldung nur über OIDC)
+# und den Dienst neu starten.
+[Unit]
+Description=remotelyOxygen Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/oxygen-agent -data /var/lib/remotelyoxygen
+Restart=on-failure
+RestartSec=5
+# Das Terminal braucht root-Rechte für Verwaltungsaufgaben; der Rest des Systems wird so weit wie möglich abgeschottet.
+NoNewPrivileges=false
+PrivateTmp=true
+ProtectClock=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectHostname=true
+RestrictRealtime=true
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

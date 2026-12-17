@@ -1,0 +1,19 @@
+{
+  "listen": ":2000",
+  "access": [
+    { "sid": "S-1-5-32-544", "role": "admin" },
+    { "sid": "S-1-5-32-555", "role": "view" },
+    { "group": "remotelyoxygen-admins", "role": "admin" },
+    { "group": "remotelyoxygen-viewer", "role": "view" }
+  ],
+  "oidc": {
+    "issuer": "https://auth.example.de/application/o/remotelyoxygen/",
+    "client_id": "remotelyoxygen",
+    "client_secret": "…",
+    "redirect_url": "https://pc01.example.de:2000/auth/oidc/callback",
+    "groups_claim": "groups",
+    "display_name": "Authentik"
+  },
+  "allow": ["192.168.1.0/24", "10.8.0.0/24"],
+  "upload_max_mb": 4096
+}
