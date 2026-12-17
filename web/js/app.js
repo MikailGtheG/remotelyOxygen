@@ -11,6 +11,7 @@ let cleanup = null; // Aufräumfunktion der aktuellen Ansicht (WebSockets, Timer
 
 // ------------------------------------------------------------------ Menü (Aufbau wie RemotelyAnywhere)
 
+const soon = (...labels) => labels.map((label) => ({ label, soon: true }));
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'remote', label: 'Fernsteuerung', icon: 'remote', need: 'remote' },
@@ -18,26 +19,32 @@ const NAV = [
   { label: 'Desktopfreigabe', icon: 'share', soon: true },
   { label: 'Dialog', icon: 'chat', soon: true },
   { label: 'Computerverwaltung', icon: 'manage', children: [
+    ...soon('Benutzerverwaltung', 'Ereignisanzeige', 'Dienste'),
     { id: 'procs', label: 'Prozesse', need: 'admin' },
+    ...soon('Treiber', 'Registrierungseditor'),
     { id: 'term', label: 'Eingabeaufforderung', need: 'shells' },
-    { label: 'Dienste', soon: true },
-    { label: 'Ereignisanzeige', soon: true },
-    { label: 'Neustart-Optionen', soon: true },
+    ...soon('Neustartoptionen'),
+    { id: 'monitor', label: 'Host-Bildschirmüberwachung', need: 'remote' },
   ] },
-  { label: 'Computereinstellungen', icon: 'settings', soon: true },
-  { label: 'Serverfunktionen', icon: 'server', soon: true },
-  { label: 'Geplante Tasks & Meldungen', icon: 'tasks', soon: true },
-  { label: 'Leistungsinformationen', icon: 'perf', children: [{ id: 'perf', label: 'Leistungsübersicht' }] },
+  { label: 'Computereinstellungen', icon: 'settings', children: soon('Umgebungsvariablen', 'Virtueller Speicher', 'Zeit', 'Freigegebene Ordner', 'Automatische Prioritäten') },
+  { label: 'Serverfunktionen', icon: 'server', children: soon('Portweiterleitung', 'Portweiterleitung – Status', 'Active Directory') },
+  { label: 'Geplante Tasks & Meldungen', icon: 'tasks', children: soon('Meldungen per E-Mail', 'Geplante Tasks') },
+  { label: 'Leistungsinformationen', icon: 'perf', children: [
+    { id: 'perf', label: 'Leistungsübersicht' },
+    ...soon('Laufwerkskapazität', 'Laufwerke & Partitionen', 'Geöffnete TCP/IP-Ports', 'Geöffnete Dateien', 'Geladene DLLs',
+      'Installierte Anwendungen', 'Motherboardstatus', 'Geladene Gerätetreiber'),
+  ] },
   { label: 'Sicherheit', icon: 'security', children: [
-    { id: 'journal', label: 'Zugriffsprotokoll', need: 'admin' },
-    { label: 'Aktive Sitzungen', soon: true },
+    ...soon('Zugriffssteuerung', 'IP-Adressen sperren', 'IP-Filterung'),
+    { id: 'journal', label: 'remotelyOxygen-Protokoll', need: 'admin' },
+    ...soon('Zertifikat (TLS)', 'Windows-Kennwort', 'Aktive Sitzungen'),
   ] },
-  { label: 'Einstellungen', icon: 'prefs', soon: true },
+  { label: 'Einstellungen', icon: 'prefs', children: soon('Erscheinungsbild', 'Netzwerk', 'Protokollierung', 'Fernsteuerung', 'Erweiterte Optionen') },
   { id: 'about', label: 'Über remotelyOxygen', icon: 'info' },
   { id: 'logout', label: 'Abmelden', icon: 'logout' },
 ];
 
-const views = { dashboard: dashboardView, remote: remoteView, files: filesView, term: termView, procs: procsView,
+const views = { dashboard: dashboardView, remote: remoteView, monitor: (m, me) => remoteView(m, me, { monitor: true }), files: filesView, term: termView, procs: procsView,
   perf: perfView, journal: journalView, about: aboutView };
 
 function allowed(item) {
@@ -65,13 +72,16 @@ function buildNav() {
   for (const item of NAV) {
     if (item.children) {
       const kids = item.children.filter((c) => c.soon || allowed(c));
-      if (!kids.some((c) => !c.soon)) {
-        nav.append(navButton({ ...item, soon: true }));
-        continue;
-      }
-      const head = h('button', { class: 'nav-item', 'aria-expanded': 'false' }, icon(item.icon), h('span', { class: 'lbl' }, item.label), icon('chevron', 'chev'));
+      const allSoon = !kids.some((c) => !c.soon);
+      const head = h('button', { class: 'nav-item' + (allSoon ? ' soonish' : ''), 'aria-expanded': 'false', title: allSoon ? item.label + ' – folgt in einer späteren Version' : item.label },
+        icon(item.icon), h('span', { class: 'lbl' }, item.label), icon('chevron', 'chev'));
       const group = h('div', { class: 'nav-group' }, head, h('div', { class: 'nav-sub' }, ...kids.map((c) => navButton(c, true))));
-      head.addEventListener('click', () => head.setAttribute('aria-expanded', String(group.classList.toggle('open'))));
+      head.addEventListener('click', () => {
+        const open = !group.classList.contains('open');
+        for (const g of nav.querySelectorAll('.nav-group.open')) { g.classList.remove('open'); g.firstChild.setAttribute('aria-expanded', 'false'); }
+        group.classList.toggle('open', open);
+        head.setAttribute('aria-expanded', String(open));
+      });
       nav.append(group);
     } else if (allowed(item)) {
       nav.append(navButton(item));
@@ -161,7 +171,10 @@ function route() {
   for (const a of document.querySelectorAll('#nav a[data-view]')) {
     const act = a.dataset.view === view;
     a.classList.toggle('active', act);
-    if (act) a.closest('.nav-group')?.classList.add('open');
+    if (act) {
+      for (const g of document.querySelectorAll('#nav .nav-group.open')) if (!g.contains(a)) g.classList.remove('open');
+      a.closest('.nav-group')?.classList.add('open');
+    }
   }
   if (cleanup) { cleanup(); cleanup = null; }
   const main = $('main');
@@ -208,7 +221,20 @@ const ACTIONS = {
   'sys.kill': 'Prozess beendet',
 };
 const okAction = (a) => !a.startsWith('login.fail') && !a.startsWith('login.blocked');
-const detailText = (e) => Object.entries(e.detail || {}).filter(([k]) => k !== 'role').map(([k, v]) => k + ': ' + v).join(' · ');
+// Protokoll-Details lesbar auf Deutsch
+const DETAIL = {
+  seconds: (v) => 'Dauer ' + fmtNum(Number(v)) + ' s',
+  shell: (v) => 'Shell ' + v,
+  viewOnly: (v) => (v === 'true' ? 'nur ansehen' : 'mit Eingabe'),
+  source: (v) => 'über ' + (v === 'windows' ? 'Windows-Konto' : v === 'oidc' ? 'Single Sign-On' : v),
+  path: (v) => v, from: (v) => 'von ' + v, to: (v) => 'nach ' + v,
+  bytes: (v) => fmtBytes(Number(v)), resumed_at: (v) => 'fortgesetzt ab ' + fmtBytes(Number(v)),
+  recursive: (v) => (v === 'true' ? 'mit Inhalt' : ''), trash: (v) => (v === 'true' ? 'in den Papierkorb' : ''),
+  zip: () => 'als ZIP', pid: (v) => 'PID ' + v, name: (v) => v, force: (v) => (v === 'true' ? 'erzwungen' : ''),
+  reason: (v) => v, user: (v) => 'Benutzer ' + v,
+};
+const detailText = (e) => Object.entries(e.detail || {}).filter(([k]) => k !== 'role')
+  .map(([k, v]) => (DETAIL[k] ? DETAIL[k](String(v)) : k + ': ' + v)).filter(Boolean).join(' · ');
 
 function sysInfoTable(i) {
   const memPct = i.mem_total ? (i.mem_total - i.mem_free) / i.mem_total * 100 : 0;
@@ -229,9 +255,10 @@ function eventRows(list, withDetail) {
   if (!list.length) return [h('tr', {}, h('td', { colspan: withDetail ? '4' : '4', class: 'muted' }, 'Keine Einträge'))];
   return list.map((e) => h('tr', {},
     h('td', {}, h('span', { class: 'ev ' + (okAction(e.action) ? (e.action.startsWith('login') ? 'ok' : 'info') : 'fail') }, okAction(e.action) ? '✓' : '!')),
-    h('td', {}, fmtDate(e.time)),
-    h('td', { class: 'name' }, withDetail ? (ACTIONS[e.action] || e.action) : (e.user || '–')),
-    h('td', { class: 'name' }, withDetail ? [e.user || '–', detailText(e) ? h('div', { class: 'muted' }, detailText(e)) : null] : (e.ip || ''))));
+    h('td', {}, fmtDate(e.time, withDetail)),
+    h('td', withDetail ? {} : { class: 'name' }, withDetail ? (ACTIONS[e.action] || e.action) : (e.user || '–')),
+    h('td', withDetail ? { title: (e.user || '') + ' ' + detailText(e) } : { class: 'name' },
+      withDetail ? [h('b', { class: 'usr' }, e.user || '–'), detailText(e) ? h('span', { class: 'muted' }, ' · ' + detailText(e)) : null] : (e.ip || ''))));
 }
 
 function dashboardView(main, me) {
@@ -350,9 +377,11 @@ function journalView(main) {
   const filter = h('select', {}, ...[['', 'Alle Ereignisse'], ['login.', 'Anmeldungen'], ['files.', 'Dateien'], ['remote.', 'Fernsteuerung'], ['term.', 'Eingabeaufforderung'], ['sys.', 'Prozesse']]
     .map(([v, l]) => h('option', { value: v }, l)));
   const tb = h('tbody');
-  const c = card('journal-page', 'Zugriffsprotokoll', { tools: [filter] });
-  c.body.append(h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th'), h('th', {}, 'Zeitpunkt'), h('th', {}, 'Aktion'), h('th', {}, 'Benutzer / Details'))), tb)));
-  main.append(h('div', { class: 'page' }, pageHead('security', 'Zugriffsprotokoll'), c.el));
+  const c = card('journal-page', 'Protokoll', { tools: [filter] });
+  c.body.append(h('div', { class: 'scroll' }, h('table', { class: 'fixed' },
+    h('colgroup', {}, h('col', { class: 'j-ic' }), h('col', { class: 'j-dt' }), h('col'), h('col', { class: 'j-us' })),
+    h('thead', {}, h('tr', {}, h('th'), h('th', {}, 'Zeitpunkt'), h('th', {}, 'Aktion'), h('th', {}, 'Benutzer / Details'))), tb)));
+  main.append(h('div', { class: 'page' }, pageHead('security', 'remotelyOxygen-Protokoll'), c.el));
   const load = () => api('/api/audit/recent?n=200&prefix=' + encodeURIComponent(filter.value)).then((l) => tb.replaceChildren(...eventRows(l, true))).catch(handleError);
   filter.addEventListener('change', load);
   load();

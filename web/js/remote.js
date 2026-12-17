@@ -14,9 +14,9 @@ function saveCfg(c) { try { localStorage.setItem(STORE, JSON.stringify(c)); } ca
 // Symbolleisten-Knopf mit Tooltip (wie die Icon-Leiste der RA-Fernsteuerung)
 const tbtn = (name, title, onclick, label) => h('button', { class: 'rbtn', title, 'aria-label': title, onclick }, icon(name), label || null);
 
-export function remoteView(main, me) {
+export function remoteView(main, me, { monitor = false } = {}) {
   const cfg = loadCfg();
-  const admin = me.role === 'admin';
+  const admin = me.role === 'admin' && !monitor;
   const host = (state.info && state.info.hostname) || location.hostname;
   let screens = me.features.screens || { w: 0, h: 0 };
   let ws = null, alive = true, wsOk = false, secure = false;
@@ -82,7 +82,7 @@ export function remoteView(main, me) {
   if (!admin) { cadBtn.disabled = true; keysMenu.firstChild.disabled = true; }
 
   const bar = h('div', { class: 'rbar' },
-    h('span', { class: 'host' }, dot, host, admin ? null : h('span', { class: 'badge' }, 'nur ansehen')),
+    h('span', { class: 'host' }, dot, host, admin ? null : h('span', { class: 'badge' }, monitor ? 'Überwachung – nur ansehen' : 'nur ansehen')),
     h('span', { class: 'grow' }),
     lensBtn, lensLvl, fitBtn, h('span', { class: 'sepv' }), cadBtn, keysMenu, h('span', { class: 'sepv' }), optMenu, fullBtn, closeBtn);
   const root = h('div', { class: 'remote' }, bar, secureBar, stage);
@@ -133,7 +133,7 @@ export function remoteView(main, me) {
   function wsSend(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
   function special(keys) { wsSend({ t: 'sk', s: keys }); img.focus(); }
   function connectWs() {
-    ws = new WebSocket(wsUrl('/api/remote/input'));
+    ws = new WebSocket(wsUrl('/api/remote/input' + (admin ? '' : '?view=1')));
     ws.onopen = () => { wsOk = true; done(1); };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }

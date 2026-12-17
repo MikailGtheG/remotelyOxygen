@@ -141,9 +141,12 @@ export function fmtDuration(sec) {
   return (d ? d + ' T ' : '') + hh + ' h ' + m + ' min';
 }
 
-export function fmtDate(iso) {
-  const d = new Date(iso);
-  return isNaN(d) || d.getFullYear() < 1980 ? '' : d.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+// Datum einheitlich wie im RA-Dateitransfer: 17.12.2026 14:17 (mit Sekunden: 17.12.2026 14:17:49)
+const dtf = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const dtfs = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+export function fmtDate(v, seconds = false) {
+  const d = new Date(v);
+  return !v || isNaN(d) || d.getFullYear() < 1980 ? '' : (seconds ? dtfs : dtf).format(d).replace(',', '');
 }
 
 export function btn(iconName, label, attrs = {}) {

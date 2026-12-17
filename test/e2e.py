@@ -33,7 +33,8 @@ def main():
     cfg = json.load(open(os.path.join(data, "config.json")))
     cfg["access"].append({"sid": "S-1-5-21-9", "role": "view"})
     json.dump(cfg, open(os.path.join(data, "config.json"), "w"))
-    env = dict(os.environ, OXY_TEST_USERS="admin:geheim123:S-1-5-32-544;gast:gast123:S-1-5-21-9")
+    trash = tempfile.mkdtemp(prefix="oxytrash-")
+    env = dict(os.environ, OXY_TEST_USERS="admin:geheim123:S-1-5-32-544;gast:gast123:S-1-5-21-9", XDG_DATA_HOME=trash)
     agent = subprocess.Popen([BIN, "-data", data, "-listen", f"127.0.0.1:{PORT}"], env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -71,8 +72,8 @@ def main():
             check(page.text_content("#login-error") == "Benutzername oder Kennwort ist falsch.", "falsches Passwort wird abgelehnt")
             login("gast", "gast123")
             page.wait_for_selector("#app:not(.hidden)")
-            check(visible_nav() == ["Dashboard", "Fernsteuerung", "Leistungsübersicht", "Über remotelyOxygen"],
-                  f"Gast sieht nur Dashboard, Fernsteuerung, Leistung, Über: {visible_nav()}")
+            check(visible_nav() == ["Dashboard", "Fernsteuerung", "Host-Bildschirmüberwachung", "Leistungsübersicht", "Über remotelyOxygen"],
+                  f"Gast sieht nur Ansicht-Funktionen: {visible_nav()}")
             check(page.locator(".card h2", has_text="Prozesse").count() == 0, "Gast: kein Prozess-Kasten im Dashboard")
             page.goto(URL + "/#/remote")
             page.wait_for_selector("img.screen")
@@ -85,8 +86,10 @@ def main():
             # ---------------- Admin
             login("admin", "geheim123")
             page.wait_for_selector("#app:not(.hidden)")
-            check(visible_nav() == ["Dashboard", "Fernsteuerung", "Dateitransfer", "Prozesse", "Eingabeaufforderung",
-                                    "Leistungsübersicht", "Zugriffsprotokoll", "Über remotelyOxygen"], f"Admin sieht alles: {visible_nav()}")
+            check(visible_nav() == ["Dashboard", "Fernsteuerung", "Dateitransfer", "Prozesse", "Eingabeaufforderung", "Host-Bildschirmüberwachung",
+                                    "Leistungsübersicht", "remotelyOxygen-Protokoll", "Über remotelyOxygen"], f"Admin sieht alles: {visible_nav()}")
+            soon_items = page.locator("#nav .nav-item.soon").count()
+            check(soon_items >= 30, f"komplette RA-Menüstruktur sichtbar ({soon_items} geplante Einträge)")
             page.goto(URL + "/#/dashboard")
             page.wait_for_selector("table.kv")
             heads = [x.inner_text() for x in page.query_selector_all(".card-h h2")]
@@ -99,41 +102,165 @@ def main():
             page.wait_for_selector(".card:has(h2:text('Zuletzt erfolgte Zugriffe')) tbody tr td:has-text('TEST')")
             check(True, "Zuletzt erfolgte Zugriffe zeigt Anmeldungen")
 
-            # ---------------- Dateien
+            # ---------------- Dateitransfer (zwei Fenster). Lokale Seite: OPFS des Browsers als „freigegebener Ordner“,
+            # weil sich der Ordnerdialog von Chrome nicht fernsteuern lässt – der Code-Pfad ist derselbe.
+            page.evaluate("""async () => {
+              const root = await navigator.storage.getDirectory();
+              const d = await root.getDirectoryHandle('Lokal', {create:true});
+              const put = async (dir, n, t) => { const f = await dir.getFileHandle(n, {create:true}); const w = await f.createWritable(); await w.write(t); await w.close(); };
+              await put(d, 'lokal-a.txt', 'AAAA lokal');
+              const u = await d.getDirectoryHandle('Unterordner', {create:true});
+              await put(u, 'innen.txt', 'innen');
+              await put(d, 'gross.bin', new Uint8Array(3 * 1024 * 1024).map((_, i) => i % 251));
+              const db = await new Promise((res, rej) => { const r = indexedDB.open('oxygen', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+              await new Promise((res) => { const t = db.transaction('kv','readwrite'); t.objectStore('kv').put([{id:'r1', name:'Lokal', handle:d}], 'localRoots'); t.oncomplete = res; });
+            }""")
+            def opfs(path, size_only=False):
+                return page.evaluate("""async ([p, so]) => { let d = await (await navigator.storage.getDirectory()).getDirectoryHandle('Lokal');
+                  const s = p.split('/'); for (const x of s.slice(0, -1)) d = await d.getDirectoryHandle(x);
+                  try { const f = await (await d.getFileHandle(s[s.length-1])).getFile(); return so ? f.size : await f.text(); } catch (e) { return null; } }""", [path, size_only])
+            L, R = ".pane:nth-child(1)", ".pane:nth-child(2)"
+            def row(pane, name):
+                return page.locator(f"{pane} tr:has(.nm-t:text-is('{name}'))")
+            def pick(pane, name, add=False):
+                row(pane, name).click(modifiers=["Control"] if add else [])
+            def ok():
+                page.click("dialog[open] >> button.primary")
             page.goto(URL + "/#/files")
-            page.click(".dirlink:text-is('/')")
-            page.click(".dirlink:text-is('tmp')")
-            page.click(f".dirlink:text-is('{os.path.basename(work)}')")
-            page.wait_for_selector("text=Leerer Ordner")
-            src = os.path.join(tempfile.mkdtemp(), "bericht.txt")
-            open(src, "w").write("Inhalt äöü 42\n")
-            page.set_input_files("input[type=file]", src)
-            page.wait_for_selector(".dirlink:text-is('bericht.txt')")
-            check(open(os.path.join(work, "bericht.txt")).read() == "Inhalt äöü 42\n", "Hochladen")
+            page.wait_for_selector(f"{L} tr:has(.nm-t:text-is('lokal-a.txt'))")
+            check(page.locator(".pn-h").first.inner_text().strip() == "Lokal – Dieser Computer", "Linke Seite: Lokal")
+            page.fill(f"{R} .pn-path", work)
+            page.press(f"{R} .pn-path", "Enter")
+            wait_js(f"document.querySelectorAll('.pn-path')[1].value === '{work}'")
+            # Spalten beider Seiten exakt gleich breit
+            w = page.evaluate("() => [...document.querySelectorAll('.pane')].map(p => [p.getBoundingClientRect().width, ...[...p.querySelectorAll('th')].map(t => t.getBoundingClientRect().width)])")
+            check(w[0] == w[1], f"beide Fenster und Spalten gleich breit {w}")
 
-            page.click("text=Neuer Ordner")
-            page.fill("dialog input", "Unterordner")
-            page.click("dialog >> button.primary")
-            page.wait_for_selector(".dirlink:text-is('Unterordner')")
-            check(os.path.isdir(os.path.join(work, "Unterordner")), "Ordner anlegen")
+            # Kopieren Lokal → Remote (F5) inkl. Ordner, Änderungszeit bleibt
+            pick(L, "lokal-a.txt"); pick(L, "Unterordner", add=True)
+            page.keyboard.press("F5"); ok()
+            page.wait_for_selector(f"{R} tr:has(.nm-t:text-is('lokal-a.txt'))")
+            check(open(os.path.join(work, "lokal-a.txt")).read() == "AAAA lokal" and open(os.path.join(work, "Unterordner", "innen.txt")).read() == "innen",
+                  "Kopieren Lokal → Remote mit Ordner")
+            lm = page.evaluate("async () => (await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('Lokal')).getFileHandle('lokal-a.txt')).getFile()).lastModified")
+            check(abs(os.path.getmtime(os.path.join(work, "lokal-a.txt")) * 1000 - lm) < 2, "Änderungszeit übernommen")
 
-            row = page.locator("tr", has_text="bericht.txt")
-            row.locator("text=Umbenennen").click()
-            page.fill("dialog input", "bericht-2026.txt")
-            page.click("dialog >> button.primary")
-            page.wait_for_selector(".dirlink:text-is('bericht-2026.txt')")
-            check(os.path.exists(os.path.join(work, "bericht-2026.txt")), "Umbenennen")
+            # Konflikt: Überspringen
+            pick(L, "lokal-a.txt"); page.keyboard.press("F5"); ok()
+            page.wait_for_selector("dialog.conflict")
+            page.click("dialog.conflict >> text=Überspringen")
+            wait_js("!document.querySelector('dialog.xfer')")
+            check("übersprungen" in page.text_content("#toast"), "Konfliktabfrage: Überspringen")
 
-            with page.expect_download() as dl:
-                page.locator("tr", has_text="bericht-2026.txt").locator("text=Laden").click()
-            path = dl.value.path()
-            check(open(path, encoding="utf-8").read() == "Inhalt äöü 42\n" and dl.value.suggested_filename == "bericht-2026.txt",
-                  "Herunterladen")
+            # Fortsetzen: angefangene Datei auf dem Ziel wird ergänzt
+            big = bytes(i % 251 for i in range(3 * 1024 * 1024))
+            open(os.path.join(work, "gross.bin"), "wb").write(big[:1000000])
+            page.click(f"{R} .pn-b[title^='Aktualisieren']")
+            pick(L, "gross.bin"); page.keyboard.press("F5"); ok()
+            page.click("dialog.conflict >> button:text-is('Fortsetzen')")
+            wait_js("!document.querySelector('dialog.xfer')")
+            check(open(os.path.join(work, "gross.bin"), "rb").read() == big, "Fortsetzen ergänzt nur den Rest")
 
-            page.locator("tr", has_text="Unterordner").locator("text=Löschen").click()
-            page.click("dialog >> button.danger")
-            page.wait_for_selector(".dirlink:text-is('Unterordner')", state="detached")
-            check(not os.path.exists(os.path.join(work, "Unterordner")), "Löschen mit Bestätigung")
+            # Remote → Lokal (große Datei mit Fortschritt), danach Inhalt lokal prüfen
+            open(os.path.join(work, "vom-server.txt"), "w").write("Server " * 1000)
+            page.click(f"{R} .pn-b[title^='Aktualisieren']")
+            pick(R, "vom-server.txt"); page.keyboard.press("F5"); ok()
+            page.wait_for_selector(f"{L} tr:has(.nm-t:text-is('vom-server.txt'))")
+            check(opfs("vom-server.txt") == "Server " * 1000, "Kopieren Remote → Lokal")
+
+            # Replizieren Lokal → Remote: Überzähliges am Ziel wird gelöscht
+            open(os.path.join(work, "nur-remote.txt"), "w").write("x")
+            page.click(f"{L} .pn-list")
+            page.click("button.tb[title='Replizieren']")
+            page.wait_for_selector("dialog[open] >> text=Löschen am Ziel: 1")
+            page.click("dialog[open] >> button.danger")
+            wait_js("!document.querySelector('dialog.xfer')")
+            check(not os.path.exists(os.path.join(work, "nur-remote.txt")) and os.path.exists(os.path.join(work, "vom-server.txt")), "Replizieren")
+
+            # Synchronisieren: neuere Remote-Datei kommt nach lokal, Unverändertes bleibt
+            time.sleep(1.1)
+            open(os.path.join(work, "vom-server.txt"), "w").write("neu vom Server")
+            page.click("button.tb[title='Aktuelle Ordner synchronisieren']")
+            page.wait_for_selector("dialog[open] >> text=Synchronisieren <<< 1 Dateien")
+            ok()
+            wait_js("!document.querySelector('dialog.xfer')")
+            check(opfs("vom-server.txt") == "neu vom Server", "Synchronisieren (neuere Datei gewinnt)")
+            page.click("button.tb[title='Aktuelle Ordner synchronisieren']")
+            page.wait_for_selector("#toast >> text=bereits abgeglichen")
+            check(True, "Danach sind die Ordner abgeglichen")
+
+            # Remote: Neuer Ordner (F7), Umbenennen (F2), Bearbeiten (F4), Eigenschaften, Suche, Papierkorb
+            page.click(f"{R} .pn-list")
+            page.keyboard.press("F7"); page.fill("dialog[open] input", "Neu 2026"); ok()
+            page.wait_for_selector(f"{R} tr:has(.nm-t:text-is('Neu 2026'))")
+            check(os.path.isdir(os.path.join(work, "Neu 2026")), "Neuer Ordner (F7)")
+            pick(R, "lokal-a.txt"); page.keyboard.press("F2"); page.fill("dialog[open] input", "umbenannt.txt"); ok()
+            page.wait_for_selector(f"{R} tr:has(.nm-t:text-is('umbenannt.txt'))")
+            check(os.path.exists(os.path.join(work, "umbenannt.txt")), "Umbenennen (F2)")
+            pick(R, "umbenannt.txt"); page.keyboard.press("F4")
+            page.wait_for_selector("dialog.editor textarea")
+            page.fill("dialog.editor textarea", "bearbeitet\nZeile 2")
+            page.click("dialog.editor >> button.primary")
+            page.wait_for_selector("#toast >> text=gespeichert")
+            page.click("dialog.editor >> text=Schließen")
+            check(open(os.path.join(work, "umbenannt.txt")).read() == "bearbeitet\nZeile 2", "Bearbeiten im Browser (F4)")
+            pick(R, "umbenannt.txt"); page.keyboard.press("Alt+Enter")
+            page.wait_for_selector("dialog.props")
+            boxes = page.locator("dialog.props .perm-grid input")
+            for k in (2, 3, 4, 5, 6, 7, 8):  # rw------- statt rw-r--r--
+                if boxes.nth(k).is_checked(): boxes.nth(k).uncheck()
+            page.click("dialog.props >> button.primary")
+            page.wait_for_selector("#toast >> text=übernommen")
+            check(oct(os.stat(os.path.join(work, "umbenannt.txt")).st_mode & 0o777) == "0o600", "Eigenschaften: Rechte setzen")
+            page.keyboard.press("Control+f"); page.fill("dialog[open] input", "innen"); ok()
+            page.wait_for_selector(f"{R} tr:has(.nm-t:text-is('innen.txt'))")
+            check("Suchergebnisse" in page.input_value(f"{R} .pn-path"), "Dateien suchen (Strg+F)")
+            page.keyboard.press("Backspace")
+            pick(R, "Neu 2026"); page.keyboard.press("Delete")
+            page.click("dialog[open] >> button.primary")
+            page.wait_for_selector(f"{R} tr:has(.nm-t:text-is('Neu 2026'))", state="detached")
+            check(os.path.isdir(os.path.join(trash, "Trash", "files", "Neu 2026")), "Löschen in den Papierkorb")
+            pick(R, "umbenannt.txt"); page.keyboard.press("Shift+Delete")
+            page.click("dialog[open] >> button.danger")
+            page.wait_for_selector(f"{R} tr:has(.nm-t:text-is('umbenannt.txt'))", state="detached")
+            check(not os.path.exists(os.path.join(work, "umbenannt.txt")), "Endgültig löschen (Umschalt+Entf)")
+
+            # Ziehen & Ablegen Remote → Lokal
+            row(R, "gross.bin").drag_to(page.locator(f"{L} .pn-list"))
+            ok()
+            page.wait_for_selector("dialog.conflict")
+            page.click("dialog.conflict >> text=Überschreiben")
+            wait_js("!document.querySelector('dialog.xfer')")
+            check(opfs("gross.bin", True) == len(big), "Ziehen & Ablegen zwischen den Fenstern")
+            page.screenshot(path=os.path.join(ROOT, "test", "e2e_files.png"))
+
+            # Browser ohne Ordnerzugriff (Firefox, Brave ohne Flag): Ablage links, Downloads über den Browser
+            ctx2 = b.new_context(ignore_https_errors=True, viewport={"width": 1300, "height": 850}, accept_downloads=True)
+            ctx2.add_init_script("delete window.showDirectoryPicker;")
+            p2 = ctx2.new_page()
+            p2.goto(URL + "/")
+            p2.fill("#login-user", "admin"); p2.fill("#login-pass", "geheim123"); p2.click("#login-form button[type=submit]")
+            p2.wait_for_selector("#app:not(.hidden)")
+            p2.goto(URL + "/#/files")
+            p2.wait_for_selector(".pn-hint:has-text('brave://flags')")
+            p2.fill(f"{R} .pn-path", work); p2.press(f"{R} .pn-path", "Enter")
+            p2.wait_for_selector(f"{R} tr:has(.nm-t:text-is('gross.bin'))")
+            up = os.path.join(tempfile.mkdtemp(), "aus-ablage.txt")
+            open(up, "w").write("Ablage")
+            p2.set_input_files("input[type=file].hidden", up)
+            p2.locator(f"{L} tr:has(.nm-t:text-is('aus-ablage.txt'))").click()
+            p2.keyboard.press("F5"); p2.click("dialog[open] >> button.primary")
+            p2.wait_for_selector(f"{R} tr:has(.nm-t:text-is('aus-ablage.txt'))")
+            check(open(os.path.join(work, "aus-ablage.txt")).read() == "Ablage", "Ablage → Remote (ohne Ordnerzugriff)")
+            p2.locator(f"{R} tr:has(.nm-t:text-is('vom-server.txt'))").click()
+            with p2.expect_download() as dl:
+                p2.keyboard.press("F5")
+            check(open(dl.value.path()).read() == "neu vom Server", "Remote → Browser-Download (ohne Ordnerzugriff)")
+            p2.locator(f"{R} tr:has(.nm-t:text-is('Unterordner'))").click()
+            with p2.expect_download() as dl:
+                p2.keyboard.press("F5")
+            check(dl.value.suggested_filename == "Unterordner.zip", "Ordner als ZIP herunterladen")
+            ctx2.close()
 
             # ---------------- Terminal
             page.goto(URL + "/#/term")
@@ -177,6 +304,11 @@ def main():
             check(page.evaluate("() => JSON.parse(localStorage.getItem('oxygen.remote')).lens") == 4, "Zoomstufe 4× gespeichert")
             page.click("button[title^='Lupe']")
             check(page.locator("canvas.lens").is_hidden(), "Lupe aus")
+            # Host-Bildschirmüberwachung: auch als Admin nur ansehen (serverseitig erzwungen)
+            page.goto(URL + "/#/monitor")
+            page.wait_for_selector(".rbar >> text=Überwachung – nur ansehen")
+            time.sleep(1)
+            check(page.is_disabled("button[title='Strg+Alt+Entf senden']"), "Host-Bildschirmüberwachung ohne Eingaben")
             page.screenshot(path=os.path.join(ROOT, "test", "e2e_remote.png"))
 
             check(not errors, f"keine JS-Fehler {errors}")
@@ -185,6 +317,9 @@ def main():
         agent.terminate()
         shutil.rmtree(work, ignore_errors=True)
     audit = open(os.path.join(data, "audit.log")).read()
+    ev = [json.loads(l) for l in audit.splitlines() if l.strip()]
+    check(any(e["action"] == "remote.start" and e["user"].endswith("admin") and e["detail"].get("viewOnly") == "true" for e in ev),
+          "Überwachung als Admin im Audit als nur ansehen")
     for a in ["login.fail", "login.ok", "logout", "files.upload", "files.mkdir", "files.rename", "files.download",
               "files.delete", "term.start", "remote.start"]:
         check(f'"action":"{a}"' in audit, f"Audit enthält {a}")

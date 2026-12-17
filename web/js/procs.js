@@ -1,4 +1,4 @@
-import { api, h, ask, toast, fmtNum, card, pageHead, btn, meter } from './util.js';
+import { api, h, ask, toast, fmtNum, card, pageHead, meter } from './util.js';
 import { handleError } from './app.js';
 import { icon } from './icons.js';
 
@@ -8,13 +8,11 @@ export function procsView(main) {
   const sortSel = h('select', { title: 'Sortierung', onchange: () => load().catch(handleError) },
     h('option', { value: 'cpu' }, 'Nach CPU'), h('option', { value: 'mem' }, 'Nach Arbeitsspeicher'));
   const tbody = h('tbody');
-  const c = card('procs-page', 'Prozesse', { tools: [info, sortSel] });
+  const refresh = h('button', { class: 'ib', title: 'Aktualisieren', 'aria-label': 'Aktualisieren', onclick: () => load().catch(handleError) }, icon('refresh'));
+  const c = card('procs-page', 'Prozesse', { tools: [filter, info, sortSel, refresh] });
   c.body.append(h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'PID'),
     h('th', {}, 'Benutzer'), h('th', {}, 'CPU %'), h('th', { class: 'num' }, 'RAM-Nutzung'), h('th', { class: 'num' }, 'CPU-Zeit'), h('th'))), tbody)));
-  main.append(h('div', { class: 'page' },
-    pageHead('procs', 'Prozesse'),
-    h('div', { class: 'bar' }, filter, h('span', { class: 'grow' }), btn('refresh', 'Aktualisieren', { onclick: () => load().catch(handleError) })),
-    c.el));
+  main.append(h('div', { class: 'page' }, pageHead('procs', 'Prozesse'), c.el));
 
   let procs = [];
   function render() {

@@ -3,6 +3,7 @@
 package files
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,17 +14,30 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type Entry struct {
-	Name  string    `json:"name"`
-	Path  string    `json:"path"`
-	Dir   bool      `json:"dir"`
-	Link  bool      `json:"link,omitempty"`
-	Size  int64     `json:"size"`
-	MTime time.Time `json:"mtime"`
+	Name     string    `json:"name"`
+	Path     string    `json:"path"`
+	Dir      bool      `json:"dir"`
+	Link     bool      `json:"link,omitempty"`
+	Size     int64     `json:"size"`
+	MTime    time.Time `json:"mtime"`
+	Hidden   bool      `json:"hidden,omitempty"`
+	System   bool      `json:"system,omitempty"`
+	ReadOnly bool      `json:"readonly,omitempty"`
+	Archive  bool      `json:"archive,omitempty"`
+	Mode     string    `json:"mode,omitempty"`  // Unix: rwxr-xr-x
+	Owner    string    `json:"owner,omitempty"` // Unix
+	Group    string    `json:"group,omitempty"` // Unix
+	// nur für Laufwerke/Orte
+	Kind  string `json:"kind,omitempty"` // fixed, removable, remote, cdrom, ramdisk, place
+	Label string `json:"label,omitempty"`
+	Total uint64 `json:"total,omitempty"`
+	Free  uint64 `json:"free,omitempty"`
 }
 
 var ErrBadPath = errors.New("ungültiger Pfad")
@@ -83,12 +97,9 @@ func List(dir string) ([]Entry, error) {
 	for _, de := range des {
 		e := Entry{Name: de.Name(), Path: filepath.Join(dir, de.Name()), Link: de.Type()&os.ModeSymlink != 0}
 		if fi, err := os.Stat(e.Path); err == nil { // Ziel von Verknüpfungen
-			e.Dir, e.Size, e.MTime = fi.IsDir(), fi.Size(), fi.ModTime()
+			fill(&e, fi)
 		} else if fi, err := de.Info(); err == nil {
-			e.Dir, e.Size, e.MTime = fi.IsDir(), fi.Size(), fi.ModTime()
-		}
-		if e.Dir {
-			e.Size = 0
+			fill(&e, fi)
 		}
 		out = append(out, e)
 	}
@@ -99,6 +110,69 @@ func List(dir string) ([]Entry, error) {
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
 	return out, nil
+}
+
+func fill(e *Entry, fi os.FileInfo) {
+	e.Dir, e.Size, e.MTime = fi.IsDir(), fi.Size(), fi.ModTime()
+	if e.Dir {
+		e.Size = 0
+	}
+	fillAttrs(e, fi)
+}
+
+// TreeEntry: ein Eintrag eines rekursiven Auflistens, Pfad relativ zum Startordner mit "/".
+type TreeEntry struct {
+	Rel   string    `json:"rel"`
+	Dir   bool      `json:"dir"`
+	Size  int64     `json:"size"`
+	MTime time.Time `json:"mtime"`
+}
+
+// MaxTree begrenzt rekursive Auflistungen (Übertragen, Replizieren, Synchronisieren).
+const MaxTree = 200000
+
+// Tree listet einen Ordner rekursiv. Verknüpfungen werden nicht verfolgt (keine Schleifen, kein
+// Ausbrechen aus dem gewählten Ordner); nicht lesbare Unterordner werden gezählt und übersprungen.
+func Tree(root string) (out []TreeEntry, skipped int, truncated bool, err error) {
+	fi, err := os.Stat(root)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if !fi.IsDir() {
+		return []TreeEntry{{Rel: "", Size: fi.Size(), MTime: fi.ModTime()}}, 0, false, nil
+	}
+	err = filepath.WalkDir(root, func(p string, d os.DirEntry, werr error) error {
+		if werr != nil {
+			if p == root {
+				return werr
+			}
+			skipped++
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if p == root || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			skipped++
+			return nil
+		}
+		if len(out) >= MaxTree {
+			truncated = true
+			return filepath.SkipAll
+		}
+		rel, _ := filepath.Rel(root, p)
+		te := TreeEntry{Rel: filepath.ToSlash(rel), Dir: d.IsDir(), MTime: info.ModTime()}
+		if !te.Dir {
+			te.Size = info.Size()
+		}
+		out = append(out, te)
+		return nil
+	})
+	return out, skipped, truncated, err
 }
 
 // ------------------------------------------------------------------ HTTP
@@ -141,7 +215,7 @@ func fail(w http.ResponseWriter, err error) {
 func (h *Handler) ListHandler(w http.ResponseWriter, r *http.Request) {
 	raw := r.URL.Query().Get("path")
 	if raw == "" {
-		writeJSON(w, map[string]any{"path": "", "parent": "", "entries": Roots()})
+		writeJSON(w, map[string]any{"path": "", "parent": "", "entries": Roots(), "places": Places()})
 		return
 	}
 	p, err := Clean(raw)
@@ -158,7 +232,209 @@ func (h *Handler) ListHandler(w http.ResponseWriter, r *http.Request) {
 	if isRoot(p) {
 		parent = ""
 	}
-	writeJSON(w, map[string]any{"path": p, "parent": parent, "entries": es})
+	total, free := volumeSpace(p)
+	writeJSON(w, map[string]any{"path": p, "parent": parent, "entries": es, "total": total, "free": free})
+}
+
+// StatHandler: GET ?path= – Eigenschaften eines Eintrags (für Konfliktabfragen und „Eigenschaften“).
+func (h *Handler) StatHandler(w http.ResponseWriter, r *http.Request) {
+	p, err := Clean(r.URL.Query().Get("path"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	e := Entry{Name: filepath.Base(p), Path: p}
+	fill(&e, fi)
+	created, accessed := fileTimes(fi)
+	writeJSON(w, map[string]any{"entry": e, "created": created, "accessed": accessed})
+}
+
+// TreeHandler: GET ?path= – rekursive Liste (relativ, ohne Verknüpfungen), höchstens MaxTree Einträge.
+func (h *Handler) TreeHandler(w http.ResponseWriter, r *http.Request) {
+	p, err := Clean(r.URL.Query().Get("path"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	es, skipped, truncated, err := Tree(p)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if es == nil {
+		es = []TreeEntry{}
+	}
+	writeJSON(w, map[string]any{"root": p, "entries": es, "skipped": skipped, "truncated": truncated})
+}
+
+// FindHandler: GET ?path=&q= – sucht rekursiv nach Namen (Teilstring oder Muster mit * und ?,
+// Groß-/Kleinschreibung egal). Höchstens 1000 Treffer und 20 Sekunden.
+func (h *Handler) FindHandler(w http.ResponseWriter, r *http.Request) {
+	p, err := Clean(r.URL.Query().Get("path"))
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if err != nil || q == "" || len(q) > 255 {
+		fail(w, ErrBadPath)
+		return
+	}
+	pattern := q
+	if !strings.ContainsAny(q, "*?") {
+		pattern = "*" + q + "*"
+	}
+	if _, err := filepath.Match(pattern, ""); err != nil {
+		fail(w, ErrBadPath)
+		return
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	var hits []Entry
+	truncated := false
+	_ = filepath.WalkDir(p, func(fp string, d os.DirEntry, werr error) error {
+		if werr != nil {
+			if d != nil && d.IsDir() && fp != p {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if r.Context().Err() != nil || time.Now().After(deadline) || len(hits) >= 1000 {
+			truncated = true
+			return filepath.SkipAll
+		}
+		if fp == p {
+			return nil
+		}
+		if ok, _ := filepath.Match(pattern, strings.ToLower(d.Name())); ok {
+			if fi, err := d.Info(); err == nil {
+				e := Entry{Name: d.Name(), Path: fp, Link: d.Type()&os.ModeSymlink != 0}
+				fill(&e, fi)
+				hits = append(hits, e)
+			}
+		}
+		return nil
+	})
+	if hits == nil {
+		hits = []Entry{}
+	}
+	writeJSON(w, map[string]any{"path": p, "entries": hits, "truncated": truncated})
+}
+
+// ZipHandler: GET ?path= – lädt einen Ordner als ZIP-Archiv (für Browser ohne Zugriff auf lokale Ordner).
+func (h *Handler) ZipHandler(w http.ResponseWriter, r *http.Request) {
+	p, err := Clean(r.URL.Query().Get("path"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	es, _, truncated, err := Tree(p)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if truncated {
+		http.Error(w, "zu viele Dateien für ein ZIP-Archiv", http.StatusRequestEntityTooLarge)
+		return
+	}
+	name := filepath.Base(p)
+	if isRoot(p) {
+		name = "Laufwerk"
+	}
+	h.Audit(r, "files.download", map[string]string{"path": p, "zip": "1"})
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".zip"}))
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	zw := zip.NewWriter(w)
+	for _, e := range es {
+		hdr := &zip.FileHeader{Name: name + "/" + e.Rel, Method: zip.Deflate, Modified: e.MTime}
+		if e.Dir {
+			hdr.Name += "/"
+			hdr.Method = zip.Store
+			if _, err := zw.CreateHeader(hdr); err != nil {
+				return
+			}
+			continue
+		}
+		f, err := os.Open(filepath.Join(p, filepath.FromSlash(e.Rel)))
+		if err != nil {
+			continue // gesperrte Dateien überspringen
+		}
+		zf, err := zw.CreateHeader(hdr)
+		if err == nil {
+			_, err = io.Copy(zf, f)
+		}
+		f.Close()
+		if err != nil {
+			return
+		}
+	}
+	_ = zw.Close()
+}
+
+// AttrHandler: POST {"path", "readonly"/"hidden"/"system"/"archive": true|false (Windows),
+// "mode": "rwxr-xr-x" (Unix), "recursive"}.
+func (h *Handler) AttrHandler(w http.ResponseWriter, r *http.Request) {
+	var req AttrReq
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, "ungültige Anfrage", http.StatusBadRequest)
+		return
+	}
+	p, err := Clean(req.Path)
+	if err != nil || isRoot(p) {
+		fail(w, ErrBadPath)
+		return
+	}
+	apply := func(fp string) error { return setAttrs(fp, req) }
+	if req.Recursive {
+		err = filepath.WalkDir(p, func(fp string, d os.DirEntry, werr error) error {
+			if werr != nil {
+				return werr
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return nil
+			}
+			return apply(fp)
+		})
+	} else {
+		err = apply(p)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	h.Audit(r, "files.attr", map[string]string{"path": p, "recursive": fmt.Sprint(req.Recursive)})
+	writeJSON(w, map[string]string{"path": p})
+}
+
+// AttrReq: gewünschte Attribute; nil = nicht ändern.
+type AttrReq struct {
+	Path      string `json:"path"`
+	ReadOnly  *bool  `json:"readonly"`
+	Hidden    *bool  `json:"hidden"`
+	System    *bool  `json:"system"`
+	Archive   *bool  `json:"archive"`
+	Mode      string `json:"mode"`
+	Recursive bool   `json:"recursive"`
+}
+
+// parseMode: "rwxr-xr-x" → 0o755
+func parseMode(s string) (os.FileMode, bool) {
+	if len(s) != 9 {
+		return 0, false
+	}
+	var m os.FileMode
+	for i, c := range s {
+		want := "rwx"[i%3]
+		switch {
+		case byte(c) == want:
+			m |= 1 << (8 - i)
+		case c != '-':
+			return 0, false
+		}
+	}
+	return m, true
 }
 
 // DownloadHandler: GET ?path= – immer als Anhang und application/octet-stream, damit der Browser
@@ -204,6 +480,14 @@ func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	dst := filepath.Join(dir, name)
 	overwrite := q.Get("overwrite") == "1"
+	var mtime time.Time
+	if ms, err := strconv.ParseInt(q.Get("mtime"), 10, 64); err == nil && ms > 0 {
+		mtime = time.UnixMilli(ms)
+	}
+	if off := q.Get("offset"); off != "" {
+		h.resume(w, r, dst, off, mtime)
+		return
+	}
 	if fi, err := os.Lstat(dst); err == nil {
 		if !overwrite || fi.IsDir() {
 			fail(w, os.ErrExist)
@@ -215,6 +499,12 @@ func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	// CreateTemp legt mit 0600 an: neue Dateien bekommen 0644, überschriebene behalten ihre Rechte
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(dst); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	_ = tmp.Chmod(mode)
 	body := http.MaxBytesReader(w, r.Body, h.MaxUpload)
 	n, err := io.Copy(tmp, body)
 	if cerr := tmp.Close(); err == nil {
@@ -240,8 +530,44 @@ func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	if !mtime.IsZero() {
+		_ = os.Chtimes(dst, mtime, mtime)
+	}
 	h.Audit(r, "files.upload", map[string]string{"path": dst, "bytes": fmt.Sprint(n)})
 	writeJSON(w, map[string]any{"path": dst, "size": n})
+}
+
+// resume hängt an eine angefangene Datei an („Fortsetzen“). Nur wenn die Datei existiert, eine normale
+// Datei ist und genau offset Bytes groß ist – sonst 409, damit nie etwas Falsches angehängt wird.
+func (h *Handler) resume(w http.ResponseWriter, r *http.Request, dst, off string, mtime time.Time) {
+	offset, err := strconv.ParseInt(off, 10, 64)
+	if err != nil || offset < 0 {
+		fail(w, ErrBadPath)
+		return
+	}
+	fi, err := os.Lstat(dst)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != offset {
+		http.Error(w, "Fortsetzen nicht möglich: Zieldatei hat sich geändert", http.StatusConflict)
+		return
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, h.MaxUpload))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if !mtime.IsZero() {
+		_ = os.Chtimes(dst, mtime, mtime)
+	}
+	h.Audit(r, "files.upload", map[string]string{"path": dst, "bytes": fmt.Sprint(n), "resumed_at": off})
+	writeJSON(w, map[string]any{"path": dst, "size": offset + n})
 }
 
 type pathReq struct {
@@ -249,6 +575,7 @@ type pathReq struct {
 	From      string `json:"from"`
 	To        string `json:"to"`
 	Recursive bool   `json:"recursive"`
+	Trash     bool   `json:"trash"`
 }
 
 func readReq(w http.ResponseWriter, r *http.Request) (pathReq, bool) {
@@ -322,7 +649,9 @@ func (h *Handler) DeleteHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if fi.IsDir() && pr.Recursive {
+	if pr.Trash {
+		err = moveToTrash(p) // Papierkorb: nicht leere Ordner landen ganz darin
+	} else if fi.IsDir() && pr.Recursive {
 		err = os.RemoveAll(p) // folgt keinen Verknüpfungen in Unterordner
 	} else {
 		err = os.Remove(p)
@@ -331,6 +660,6 @@ func (h *Handler) DeleteHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	h.Audit(r, "files.delete", map[string]string{"path": p, "recursive": fmt.Sprint(pr.Recursive && fi.IsDir())})
+	h.Audit(r, "files.delete", map[string]string{"path": p, "recursive": fmt.Sprint(pr.Recursive && fi.IsDir()), "trash": fmt.Sprint(pr.Trash)})
 	writeJSON(w, map[string]string{"deleted": p})
 }

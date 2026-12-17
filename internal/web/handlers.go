@@ -190,7 +190,8 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 		return
 	}
 	defer ws.Close()
-	viewOnly := sess.Role != config.RoleAdmin
+	// Host-Bildschirmüberwachung: auch Admins können bewusst nur zusehen (?view=1)
+	viewOnly := sess.Role != config.RoleAdmin || r.URL.Query().Get("view") == "1"
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()

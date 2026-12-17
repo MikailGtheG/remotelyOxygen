@@ -27,10 +27,14 @@ const (
 )
 
 type Conn struct {
-	c   net.Conn
-	br  *bufio.Reader
-	wmu sync.Mutex
+	c      net.Conn
+	br     *bufio.Reader
+	wmu    sync.Mutex
+	closed bool // Close-Frame gesendet: danach keine Daten-Frames mehr (RFC 6455, 5.5.1)
 }
+
+// ErrClosed: nach dem Close-Frame wird nichts mehr gesendet.
+var ErrClosed = errors.New("ws: Verbindung wird geschlossen")
 
 func headerHas(h http.Header, key, token string) bool {
 	for _, v := range h.Values(key) {
@@ -85,6 +89,12 @@ func (ws *Conn) Close() error { return ws.c.Close() }
 func (ws *Conn) writeFrame(op byte, payload []byte) error {
 	ws.wmu.Lock()
 	defer ws.wmu.Unlock()
+	if ws.closed {
+		return ErrClosed
+	}
+	if op == 0x8 {
+		ws.closed = true
+	}
 	hdr := make([]byte, 0, 10)
 	hdr = append(hdr, 0x80|op)
 	switch n := len(payload); {

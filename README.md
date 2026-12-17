@@ -17,7 +17,9 @@ Lizenz: [AGPL-3.0](LICENSE)
 | Anmeldung per OIDC (Code + PKCE, RS256/ES256, Gruppen → Rolle) | ✅ | ✅ |
 | Fernsteuerung: Live-Bild, Maus inkl. Ziehen/Mausrad, Tastatur (Scancodes, Layout des Zielrechners) | ✅ | Phase 3 (X11) |
 | Fernsteuerung nur ansehen (Rolle `view`) | ✅ | Phase 3 |
-| Dateien: Ordner durchsuchen, hoch-/herunterladen, anlegen, umbenennen, löschen | ✅ | ✅ |
+| Dateitransfer wie RA: zwei Fenster (Lokal / Remote), Kopieren/Verschieben (F5/F6) inkl. Ordnern, Fortsetzen abgebrochener Übertragungen, Konfliktabfrage, Replizieren, Ordner synchronisieren, Ziehen & Ablegen, Suchen, Muster-Auswahl, Textdateien bearbeiten, Eigenschaften/Attribute, Papierkorb | ✅ | ✅ |
+| Lokale Seite mit echten Ordnern (File System Access: Edge, Chrome; Brave per `brave://flags/#file-system-access-api`), sonst Ablage + Browser-Download (Ordner als ZIP) | ✅ | ✅ |
+| Host-Bildschirmüberwachung (auch Admins bewusst nur ansehen, serverseitig erzwungen) | ✅ | Phase 3 |
 | Terminal: PowerShell/cmd (ConPTY), Bash/sh (PTY) | ✅ | ✅ |
 | Prozesse anzeigen und beenden (systemkritische sind gesperrt) | ✅ | ✅ |
 | Systeminfo (OS, Laufzeit, CPU, RAM) | ✅ | ✅ |

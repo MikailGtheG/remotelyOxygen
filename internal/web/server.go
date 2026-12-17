@@ -205,6 +205,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/files/mkdir", s.require(admin, plain(s.files.MkdirHandler)))
 	mux.HandleFunc("POST /api/files/rename", s.require(admin, plain(s.files.RenameHandler)))
 	mux.HandleFunc("POST /api/files/delete", s.require(admin, plain(s.files.DeleteHandler)))
+	mux.HandleFunc("GET /api/files/stat", s.require(admin, plain(s.files.StatHandler)))
+	mux.HandleFunc("GET /api/files/tree", s.require(admin, plain(s.files.TreeHandler)))
+	mux.HandleFunc("GET /api/files/find", s.require(admin, plain(s.files.FindHandler)))
+	mux.HandleFunc("GET /api/files/zip", s.require(admin, plain(s.files.ZipHandler)))
+	mux.HandleFunc("POST /api/files/attr", s.require(admin, plain(s.files.AttrHandler)))
 
 	mux.HandleFunc("GET /api/term", s.require(admin, s.handleTerm))
 	mux.HandleFunc("GET /api/remote/stream", s.require(view, s.handleStream))

@@ -1,14 +1,18 @@
 package files
 
 import (
+	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClean(t *testing.T) {
@@ -127,5 +131,100 @@ func TestHandlers(t *testing.T) {
 		if i >= len(rc.actions) || !strings.HasPrefix(rc.actions[i], a) {
 			t.Fatalf("Audit: %v", rc.actions)
 		}
+	}
+}
+
+func TestTreeResumeMtimeTrashAttr(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "xdg"))
+	h := &Handler{MaxUpload: 1 << 20, Audit: (&rec{}).audit}
+	do := func(fn http.HandlerFunc, method, target string, body io.Reader) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		fn(w, httptest.NewRequest(method, target, body))
+		return w
+	}
+	q := url.QueryEscape
+	work := filepath.Join(dir, "w")
+	if err := os.MkdirAll(filepath.Join(work, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(work, "a", "b", "x.txt"), []byte("hallo"), 0o644)
+	os.Symlink("/etc", filepath.Join(work, "a", "link"))
+
+	// Tree: relativ, ohne Verknüpfungen
+	es, _, trunc, err := Tree(work)
+	if err != nil || trunc {
+		t.Fatal(err, trunc)
+	}
+	got := map[string]bool{}
+	for _, e := range es {
+		got[e.Rel] = e.Dir
+	}
+	if len(got) != 3 || !got["a"] || !got["a/b"] || got["a/b/x.txt"] {
+		t.Fatalf("Tree: %v", got)
+	}
+
+	// Upload mit mtime, dann Fortsetzen nur bei passender Größe
+	mt := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
+	w := do(h.UploadHandler, "POST", "/u?dir="+q(work)+"&name=big.bin&mtime="+fmt.Sprint(mt.UnixMilli()), strings.NewReader("01234"))
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if fi, _ := os.Stat(filepath.Join(work, "big.bin")); fi.Mode().Perm() != 0o644 {
+		t.Fatalf("Rechte neuer Upload: %v", fi.Mode())
+	}
+	if fi, _ := os.Stat(filepath.Join(work, "big.bin")); !fi.ModTime().Equal(mt) {
+		t.Fatalf("mtime: %v", fi.ModTime())
+	}
+	if w = do(h.UploadHandler, "POST", "/u?dir="+q(work)+"&name=big.bin&offset=3", strings.NewReader("xx")); w.Code != 409 {
+		t.Fatalf("Fortsetzen mit falschem Offset: %d", w.Code)
+	}
+	if w = do(h.UploadHandler, "POST", "/u?dir="+q(work)+"&name=big.bin&offset=5", strings.NewReader("56789")); w.Code != 200 {
+		t.Fatalf("Fortsetzen: %d %s", w.Code, w.Body)
+	}
+	if b, _ := os.ReadFile(filepath.Join(work, "big.bin")); string(b) != "0123456789" {
+		t.Fatalf("Inhalt nach Fortsetzen: %q", b)
+	}
+
+	// Suche
+	w = do(h.FindHandler, "GET", "/f?path="+q(work)+"&q=X.T", nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"x.txt"`) {
+		t.Fatalf("Suche: %d %s", w.Code, w.Body)
+	}
+
+	// ZIP
+	w = do(h.ZipHandler, "GET", "/z?path="+q(filepath.Join(work, "a")), nil)
+	zr, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+	}
+	if strings.Join(names, ",") != "a/b/,a/b/x.txt" {
+		t.Fatalf("ZIP: %v", names)
+	}
+
+	// Attribute (Unix-Rechte)
+	w = do(h.AttrHandler, "POST", "/a", strings.NewReader(`{"path":"`+filepath.Join(work, "big.bin")+`","mode":"rw-------"}`))
+	if fi, _ := os.Stat(filepath.Join(work, "big.bin")); w.Code != 200 || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("chmod: %d %v", w.Code, fi.Mode())
+	}
+	if _, ok := parseMode("rwxr-xr-q"); ok {
+		t.Fatal("ungültige Rechte akzeptiert")
+	}
+
+	// Papierkorb
+	w = do(h.DeleteHandler, "POST", "/d", strings.NewReader(`{"path":"`+filepath.Join(work, "a")+`","trash":true}`))
+	if w.Code != 200 {
+		t.Fatalf("Papierkorb: %d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "xdg", "Trash", "files", "a", "b", "x.txt")); err != nil {
+		t.Fatal("nicht im Papierkorb:", err)
+	}
+	info, _ := os.ReadFile(filepath.Join(dir, "xdg", "Trash", "info", "a.trashinfo"))
+	if !strings.Contains(string(info), "Path="+filepath.Join(work, "a")) {
+		t.Fatalf("trashinfo: %s", info)
 	}
 }

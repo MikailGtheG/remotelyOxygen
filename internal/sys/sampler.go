@@ -89,7 +89,11 @@ func (s *Sampler) History() []Sample {
 }
 
 func (s *Sampler) LoadHandler(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"interval_ms": s.interval.Milliseconds(), "samples": s.History()})
+	h := s.History()
+	if h == nil {
+		h = []Sample{} // gleich nach dem Start: leere Liste statt null
+	}
+	writeJSON(w, map[string]any{"interval_ms": s.interval.Milliseconds(), "samples": h})
 }
 
 // ------------------------------------------------------------------ Laufwerke
