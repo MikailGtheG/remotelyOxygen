@@ -32,6 +32,8 @@ func platformInfo(in *Info) {
 			in.Uptime = time.Duration(f * float64(time.Second))
 		}
 	}
+	in.CPUModel = cpuModel
+	defer func() { in.CommitTotal += in.MemTotal; in.CommitFree += in.MemFree }()
 	if f, err := os.Open("/proc/meminfo"); err == nil {
 		defer f.Close()
 		sc := bufio.NewScanner(f)
@@ -46,12 +48,30 @@ func platformInfo(in *Info) {
 				in.MemTotal = kb * 1024
 			case "MemAvailable:":
 				in.MemFree = kb * 1024
+			case "SwapTotal:":
+				in.CommitTotal += kb * 1024
+			case "SwapFree:":
+				in.CommitFree += kb * 1024
 			}
 		}
 	}
 }
 
 // cstr: Utsname-Felder sind je nach Architektur int8 oder uint8.
+func init() {
+	// CPU-Modell einmal lesen
+	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if k, v, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(k) == "model name" {
+				cpuModel = strings.TrimSpace(v)
+				break
+			}
+		}
+	}
+}
+
+var cpuModel string
+
 func cstr[T int8 | uint8](b []T) string {
 	var s []byte
 	for _, c := range b {
@@ -122,4 +142,80 @@ func kill(pid int, force bool) error {
 		sig = syscall.SIGKILL
 	}
 	return syscall.Kill(pid, sig)
+}
+
+// cpuTimes: Leerlauf- und Gesamtzeit aller Kerne aus /proc/stat (Jiffies).
+func cpuTimes() (idle, total uint64, err error) {
+	b, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, 0, err
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	f := strings.Fields(line)
+	if len(f) < 8 || f[0] != "cpu" {
+		return 0, 0, os.ErrInvalid
+	}
+	for i := 1; i < len(f) && i <= 8; i++ { // user nice system idle iowait irq softirq steal
+		v, _ := strconv.ParseUint(f[i], 10, 64)
+		total += v
+		if i == 4 || i == 5 {
+			idle += v
+		}
+	}
+	return idle, total, nil
+}
+
+// netCounters: empfangene/gesendete Bytes aller Schnittstellen außer lo.
+func netCounters() (in, out uint64, err error) {
+	b, err := os.ReadFile("/proc/net/dev")
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, l := range strings.Split(string(b), "\n")[2:] {
+		name, rest, ok := strings.Cut(l, ":")
+		if !ok || strings.TrimSpace(name) == "lo" {
+			continue
+		}
+		f := strings.Fields(rest)
+		if len(f) < 9 {
+			continue
+		}
+		rx, _ := strconv.ParseUint(f[0], 10, 64)
+		tx, _ := strconv.ParseUint(f[8], 10, 64)
+		in, out = in+rx, out+tx
+	}
+	return in, out, nil
+}
+
+var realFS = map[string]bool{"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "zfs": true,
+	"vfat": true, "exfat": true, "ntfs": true, "ntfs3": true, "fuseblk": true, "f2fs": true, "overlay": false}
+
+// Drives: echte Dateisysteme aus /proc/mounts, je Gerät einmal.
+func Drives() ([]Drive, error) {
+	b, err := os.ReadFile("/proc/mounts")
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []Drive
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 3 || !realFS[f[2]] || seen[f[0]] {
+			continue
+		}
+		var st syscall.Statfs_t
+		if syscall.Statfs(f[1], &st) != nil || st.Blocks == 0 {
+			continue
+		}
+		seen[f[0]] = true
+		bs := uint64(st.Bsize)
+		out = append(out, Drive{Name: f[1], FS: f[2], Total: st.Blocks * bs, Free: st.Bavail * bs})
+	}
+	if len(out) == 0 { // z. B. in Containern: wenigstens / anzeigen
+		var st syscall.Statfs_t
+		if syscall.Statfs("/", &st) == nil {
+			out = append(out, Drive{Name: "/", Total: st.Blocks * uint64(st.Bsize), Free: st.Bavail * uint64(st.Bsize)})
+		}
+	}
+	return out, nil
 }

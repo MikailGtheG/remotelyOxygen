@@ -1,15 +1,20 @@
-import { api, h, ask, toast, fmtBytes } from './util.js';
+import { api, h, ask, toast, fmtNum, card, pageHead, btn, meter } from './util.js';
 import { handleError } from './app.js';
+import { icon } from './icons.js';
 
 export function procsView(main) {
-  const filter = h('input', { placeholder: 'Filtern…', oninput: () => render() });
-  const tbody = h('tbody');
+  const filter = h('input', { placeholder: 'Name oder PID filtern…', oninput: () => render() });
   const info = h('span', { class: 'muted' });
+  const sortSel = h('select', { title: 'Sortierung', onchange: () => load().catch(handleError) },
+    h('option', { value: 'cpu' }, 'Nach CPU'), h('option', { value: 'mem' }, 'Nach Arbeitsspeicher'));
+  const tbody = h('tbody');
+  const c = card('procs-page', 'Prozesse', { tools: [info, sortSel] });
+  c.body.append(h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'PID'),
+    h('th', {}, 'Benutzer'), h('th', {}, 'CPU %'), h('th', { class: 'num' }, 'RAM-Nutzung'), h('th', { class: 'num' }, 'CPU-Zeit'), h('th'))), tbody)));
   main.append(h('div', { class: 'page' },
-    h('h1', {}, 'Prozesse'),
-    h('div', { class: 'bar' }, filter, info, h('span', { class: 'grow' }), h('button', { onclick: () => load().catch(handleError) }, 'Aktualisieren')),
-    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'PID'), h('th', {}, 'Benutzer'),
-      h('th', { class: 'num' }, 'Speicher'), h('th', { class: 'num' }, 'CPU-Zeit'), h('th'))), tbody)));
+    pageHead('procs', 'Prozesse'),
+    h('div', { class: 'bar' }, filter, h('span', { class: 'grow' }), btn('refresh', 'Aktualisieren', { onclick: () => load().catch(handleError) })),
+    c.el));
 
   let procs = [];
   function render() {
@@ -18,18 +23,19 @@ export function procsView(main) {
     info.textContent = list.length + ' von ' + procs.length;
     tbody.replaceChildren(...list.slice(0, 500).map((p) => h('tr', {},
       h('td', { class: 'name' }, p.name), h('td', { class: 'num' }, p.pid), h('td', {}, p.user || ''),
-      h('td', { class: 'num' }, fmtBytes(p.mem)), h('td', { class: 'num' }, p.cpu_time.toFixed(1).replace('.', ',') + ' s'),
-      h('td', {}, h('div', { class: 'acts' }, h('button', { class: 'danger', onclick: () => kill(p) }, 'Beenden'))))));
+      h('td', {}, meter(p.cpu, fmtNum(p.cpu, 1) + ' %')),
+      h('td', { class: 'num' }, fmtNum(p.mem / 1024, 0) + ' KB'), h('td', { class: 'num' }, fmtNum(p.cpu_time, 1) + ' s'),
+      h('td', {}, h('div', { class: 'acts' }, h('button', { class: 'x', title: 'Prozess beenden', 'aria-label': p.name + ' beenden', onclick: () => kill(p) }, icon('close')))))));
   }
-  async function load() { procs = await api('/api/sys/procs'); render(); }
+  async function load() { procs = await api('/api/sys/procs?sort=' + sortSel.value); render(); }
   async function kill(p) {
-    const r = await ask(p.name + ' (PID ' + p.pid + ') beenden?', { text: 'Nicht gespeicherte Daten des Programms gehen verloren.',
+    const r = await ask('„' + p.name + '“ (PID ' + p.pid + ') beenden?', { text: 'Nicht gespeicherte Daten des Programms gehen verloren.',
       ok: 'Beenden', danger: true, checkbox: 'Sofort erzwingen (Linux: SIGKILL)' });
     if (!r) return;
-    try { await api('/api/sys/kill', { method: 'POST', json: { pid: p.pid, force: !!r.checked } }); toast(p.name + ' beendet'); await load(); }
+    try { await api('/api/sys/kill', { method: 'POST', json: { pid: p.pid, force: !!r.checked } }); toast(p.name + ' wurde beendet'); await load(); }
     catch (e) { handleError(e); }
   }
   load().catch(handleError);
-  const t = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 5000);
+  const t = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 3000);
   return () => clearInterval(t);
 }

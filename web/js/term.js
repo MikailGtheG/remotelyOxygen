@@ -1,4 +1,4 @@
-import { h, wsUrl } from './util.js';
+import { h, wsUrl, pageHead, btn } from './util.js';
 import { Terminal } from '/vendor/xterm/xterm.mjs';
 import { FitAddon } from '/vendor/xterm/addon-fit.mjs';
 
@@ -11,14 +11,13 @@ export function termView(main, me) {
   const status = h('span', { class: 'muted' });
   const wrap = h('div', { class: 'termwrap' });
   const page = h('div', { class: 'page termpage' },
-    h('h1', {}, 'Terminal'),
-    h('div', { class: 'bar' }, sel, h('button', { class: 'primary', onclick: () => connect() }, 'Neu verbinden'), status),
+    pageHead('terminal', 'Eingabeaufforderung', status, sel, btn('refresh', 'Neue Sitzung', { class: 'primary', onclick: () => connect() })),
     wrap);
   main.append(page);
 
-  const term = new Terminal({ cursorBlink: true, fontSize: 14, scrollback: 5000,
+  const term = new Terminal({ cursorBlink: true, fontSize: 14, scrollback: 5000, lineHeight: 1.15,
     fontFamily: 'ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
-    theme: { background: '#000000' } });
+    theme: { background: '#0c0c0c', foreground: '#e6e6e6', cursor: '#00a0f5', selectionBackground: '#0b3a55' } });
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(wrap);

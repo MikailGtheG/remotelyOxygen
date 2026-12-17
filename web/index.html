@@ -4,37 +4,60 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>remotelyOxygen</title>
-<link rel="icon" href="/img/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/img/logo-32.png" type="image/png">
 <link rel="stylesheet" href="/css/style.css">
 <script type="module" src="/js/app.js"></script>
 </head>
 <body>
 <div id="login" class="login hidden">
-  <form id="login-form" class="card" autocomplete="on">
-    <div class="brand"><img src="/img/icon.svg" alt=""><span>remotely<b>Oxygen</b></span></div>
-    <p id="login-host" class="muted"></p>
-    <p id="login-error" class="error hidden" role="alert"></p>
-    <div id="login-password" class="hidden">
-      <label>Windows-Konto<input id="login-user" name="username" autocomplete="username" placeholder="DOMÄNE\name oder name" required></label>
-      <label>Passwort<input id="login-pass" name="password" type="password" autocomplete="current-password" required></label>
-      <button class="primary" type="submit">Anmelden</button>
+  <form id="login-form" class="login-card" autocomplete="on">
+    <div class="login-head">
+      <img src="/img/logo-128.png" alt="">
+      <div class="wordmark">remotely<b>Oxygen</b></div>
     </div>
-    <div id="login-sep" class="sep hidden"><span>oder</span></div>
-    <a id="login-oidc" class="button hidden" href="/auth/oidc/start">Anmelden mit SSO</a>
+    <p id="login-error" class="error hidden" role="alert"></p>
+
+    <section id="login-password" class="login-sec hidden">
+      <span class="legend">Windows-Authentifizierung</span>
+      <p>Bitte geben Sie den Benutzernamen und das Kennwort für diesen Computer ein.</p>
+      <div class="login-grid">
+        <label for="login-user">Benutzername</label>
+        <input id="login-user" name="username" autocomplete="username" required>
+        <span></span>
+        <label for="login-pass">Kennwort</label>
+        <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+        <button class="primary" type="submit">Anmelden</button>
+      </div>
+    </section>
+
+    <section id="login-sso" class="login-sec hidden">
+      <span class="legend" id="login-sso-legend">Single Sign-On</span>
+      <div class="login-sso">
+        <p id="login-sso-text">Mit Ihrem Unternehmenskonto anmelden. Der Anmeldedienst bestätigt Ihre Identität gegenüber diesem Computer.</p>
+        <a id="login-oidc" class="button" href="/auth/oidc/start">Anmelden</a>
+      </div>
+    </section>
+
+    <div class="login-more"><button type="button" id="login-more" class="ghost">Erweiterte Optionen anzeigen »</button></div>
+    <div id="login-info" class="login-info hidden">
+      <span>Computer</span><span id="li-host"></span>
+      <span>Verbindung</span><span>HTTPS (TLS), Zertifikat dieses Computers</span>
+      <span>Sitzung</span><span>endet nach 30 min Inaktivität</span>
+      <span>Benutzername</span><span>DOMÄNE\name, name@domäne oder lokaler name</span>
+    </div>
+    <div class="login-foot" id="login-foot"></div>
   </form>
 </div>
 
 <div id="app" class="app hidden">
-  <nav class="side">
-    <div class="brand"><img src="/img/icon.svg" alt=""><span>remotely<b>Oxygen</b></span></div>
-    <a href="#/" data-view="overview">Übersicht</a>
-    <a href="#/remote" data-view="remote" data-feature="remote">Fernsteuerung</a>
-    <a href="#/files" data-view="files" data-feature="files">Dateien</a>
-    <a href="#/term" data-view="term" data-feature="shells">Terminal</a>
-    <a href="#/procs" data-view="procs" data-feature="procs">Prozesse</a>
+  <nav class="side" id="side" aria-label="Hauptmenü">
+    <div class="brand"><img src="/img/logo-64.png" alt=""><span class="wordmark">remotely<b>Oxygen</b></span></div>
+    <div class="mini" id="mini" title="CPU-Last und Hauptspeicherlast der letzten 4 Minuten">
+      <svg id="mini-svg" viewBox="0 0 120 34" preserveAspectRatio="none"></svg>
+      <div class="vals"><span><i class="k cpu"></i>CPU <b id="mini-cpu">–</b></span><span><i class="k mem"></i>Speicher <b id="mini-mem">–</b></span></div>
+    </div>
+    <div id="nav"></div>
     <div class="grow"></div>
-    <div class="me"><span id="me-name"></span><span id="me-role" class="badge"></span></div>
-    <button id="logout" class="link">Abmelden</button>
   </nav>
   <main id="main"></main>
 </div>

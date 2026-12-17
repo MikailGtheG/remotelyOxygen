@@ -197,3 +197,12 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	s.remote.Input(ws, viewOnly)
 	s.o.Audit.Write("remote.end", sess.Name, ip, map[string]string{"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
+
+// handleAudit: GET ?n=20&prefix=login. – die letzten Ereignisse aus dem Audit-Log.
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
+	n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+	if n <= 0 || n > 500 {
+		n = 50
+	}
+	writeJSON(w, s.o.Audit.Recent(n, r.URL.Query().Get("prefix")))
+}

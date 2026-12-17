@@ -1,6 +1,8 @@
 // Hilfsfunktionen. Regel: Daten kommen nur über textContent ins DOM, nie als HTML.
 
-export const state = { me: null };
+import { icon } from './icons.js';
+
+export const state = { me: null, info: null };
 
 export class AuthError extends Error {}
 
@@ -69,11 +71,68 @@ export function ask(title, { text = '', input = null, ok = 'OK', danger = false,
   });
 }
 
+const nf = (d) => new Intl.NumberFormat('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+
 export function fmtBytes(n) {
   if (!n) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-  return (n / 1024 ** i).toFixed(i ? 1 : 0).replace('.', ',') + ' ' + u[i];
+  return nf(i ? 1 : 0).format(n / 1024 ** i) + ' ' + u[i];
+}
+
+export const fmtMB = (n) => nf(2).format(n / 1048576) + ' MB';
+export const fmtNum = (n, d = 0) => nf(d).format(n);
+export const fmtPct = (v) => nf(0).format(v) + ' %';
+export const fmtKbit = (bytesPerSec) => nf(0).format(bytesPerSec * 8 / 1000);
+
+// Seit-Angabe wie bei RA: „seit 3 Minuten in Betrieb“
+export function fmtSince(sec) {
+  const m = Math.floor(sec / 60), hh = Math.floor(m / 60), d = Math.floor(hh / 24);
+  if (d >= 1) return 'seit ' + d + (d === 1 ? ' Tag ' : ' Tagen ') + (hh % 24) + ' Std. in Betrieb';
+  if (hh >= 1) return 'seit ' + hh + ' Std. ' + (m % 60) + ' Min. in Betrieb';
+  return 'seit ' + m + (m === 1 ? ' Minute' : ' Minuten') + ' in Betrieb';
+}
+
+// Balken mit Prozentwert (blau, ab 75 % gelb, ab 90 % rot)
+export function meter(pct, label) {
+  const bar = h('i');
+  bar.style.width = Math.max(0, Math.min(100, pct)).toFixed(1) + '%';
+  const cls = pct >= 90 ? 'm crit' : pct >= 75 ? 'm warn' : 'm';
+  return h('span', { class: 'meter' }, h('span', { class: cls }, bar), h('span', {}, label));
+}
+
+// Seitenkopf wie bei RA: Symbol, Titel, „Verbunden mit … / Angemeldet als …“
+export function pageHead(iconName, title, ...right) {
+  const i = state.info || {};
+  const sub = h('div', { class: 'sub' },
+    h('span', {}, 'Verbunden mit: ', h('b', {}, i.hostname || location.hostname)),
+    h('span', {}, 'Angemeldet als: ', h('b', {}, state.me ? state.me.name : '')),
+    i.interactive_user ? h('span', {}, 'Interaktiver Benutzer: ', h('b', {}, i.interactive_user)) : null);
+  const head = h('div', { class: 'page-head' }, h('div', { class: 'ico' }, icon(iconName)), h('h1', {}, title), sub);
+  if (!right.length) return head;
+  return h('div', { class: 'bar' }, head, h('span', { class: 'grow' }), ...right);
+}
+
+// Karte mit Kopfzeile und Einklapp-Pfeil (Zustand pro Karte gespeichert)
+export function card(id, title, { closed = false, tools = [] } = {}) {
+  const key = 'oxygen.card.' + id;
+  let isClosed = closed;
+  try { const v = localStorage.getItem(key); if (v !== null) isClosed = v === '1'; } catch (_) { /* egal */ }
+  const body = h('div', { class: 'card-b' });
+  const tog = h('button', { class: 'tog', title: 'Ein-/Ausklappen', 'aria-expanded': String(!isClosed) }, icon('down'));
+  const el = h('section', { class: 'card' + (isClosed ? ' closed' : '') },
+    h('div', { class: 'card-h' }, h('h2', {}, title), ...tools, tog), body);
+  tog.addEventListener('click', () => {
+    const c = el.classList.toggle('closed');
+    tog.setAttribute('aria-expanded', String(!c));
+    try { localStorage.setItem(key, c ? '1' : '0'); } catch (_) { /* egal */ }
+    el.dispatchEvent(new CustomEvent('toggle', { detail: !c }));
+  });
+  return { el, body, isOpen: () => !el.classList.contains('closed') };
+}
+
+export function placeholder(text) {
+  return h('div', { class: 'placeholder' }, h('span', { class: 'badge soon' }, 'bald'), text);
 }
 
 export function fmtDuration(sec) {
@@ -85,6 +144,10 @@ export function fmtDuration(sec) {
 export function fmtDate(iso) {
   const d = new Date(iso);
   return isNaN(d) || d.getFullYear() < 1980 ? '' : d.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+export function btn(iconName, label, attrs = {}) {
+  return h('button', attrs, icon(iconName), label);
 }
 
 export function wsUrl(path) {

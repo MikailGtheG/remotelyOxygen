@@ -49,6 +49,7 @@ type Server struct {
 	allow    []*net.IPNet
 	remote   *remote.Remote
 	files    *files.Handler
+	sampler  *sys.Sampler
 }
 
 func New(o Options) *Server {
@@ -62,6 +63,7 @@ func New(o Options) *Server {
 		s.remote = remote.New(o.Desktop)
 	}
 	s.files = &files.Handler{MaxUpload: int64(max(o.Cfg.UploadMaxMB, 1)) << 20, Audit: s.auditReq}
+	s.sampler = sys.StartSampler(2*time.Second, 120)
 	return s
 }
 
@@ -192,6 +194,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/me", s.require(view, s.handleMe))
 	mux.HandleFunc("GET /api/sys/info", s.require(view, plain(sys.InfoHandler(s.o.Version))))
 	mux.HandleFunc("GET /api/sys/procs", s.require(admin, plain(sys.ProcsHandler)))
+	mux.HandleFunc("GET /api/sys/load", s.require(view, plain(s.sampler.LoadHandler)))
+	mux.HandleFunc("GET /api/sys/drives", s.require(view, plain(sys.DrivesHandler)))
+	mux.HandleFunc("GET /api/audit/recent", s.require(admin, plain(s.handleAudit)))
 	mux.HandleFunc("POST /api/sys/kill", s.require(admin, plain(sys.KillHandler(s.auditReq))))
 
 	mux.HandleFunc("GET /api/files/list", s.require(admin, plain(s.files.ListHandler)))

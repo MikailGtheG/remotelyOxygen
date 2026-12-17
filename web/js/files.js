@@ -1,4 +1,5 @@
-import { api, h, ask, toast, fmtBytes, fmtDate, state } from './util.js';
+import { api, h, ask, toast, fmtBytes, fmtDate, state, card, pageHead, btn } from './util.js';
+import { icon } from './icons.js';
 import { handleError } from './app.js';
 
 const sepOf = (p) => (p.includes('\\') ? '\\' : '/');
@@ -10,56 +11,60 @@ export function filesView(main) {
   const tbody = h('tbody');
   const progress = h('span', { class: 'progress' });
   const fileInput = h('input', { type: 'file', multiple: true, class: 'hidden', onchange: () => upload([...fileInput.files]) });
-  const uploadBtn = h('button', { onclick: () => fileInput.click() }, 'Hochladen');
-  const mkdirBtn = h('button', { onclick: mkdir }, 'Neuer Ordner');
-  const table = h('table', {},
-    h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Größe'), h('th', {}, 'Geändert'), h('th'))),
-    tbody);
+  const upBtn = btn('up', 'Übergeordnet', { onclick: () => cur && load(parentOf).catch(handleError) });
+  const uploadBtn = btn('upload', 'Hochladen', { class: 'primary', onclick: () => fileInput.click() });
+  const mkdirBtn = btn('folderPlus', 'Neuer Ordner', { onclick: mkdir });
+  const refreshBtn = btn('refresh', '', { title: 'Aktualisieren', 'aria-label': 'Aktualisieren', onclick: () => load(cur).catch(handleError) });
+  let parentOf = '';
+
+  const c = card('files-list', 'Dateien', { tools: [progress] });
+  c.body.append(h('div', { class: 'scroll' }, h('table', {},
+    h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'Größe'), h('th', {}, 'Geändert'), h('th'))), tbody)));
   const page = h('div', { class: 'page' },
-    h('h1', {}, 'Dateien'),
-    h('div', { class: 'bar' }, crumbs, h('span', { class: 'grow' }), progress, uploadBtn, mkdirBtn, h('button', { onclick: () => load(cur) }, 'Aktualisieren'), fileInput),
-    table);
+    pageHead('files', 'Dateitransfer'),
+    h('div', { class: 'bar' }, upBtn, crumbs, h('span', { class: 'grow' }), uploadBtn, mkdirBtn, refreshBtn, fileInput),
+    c.el);
   main.append(page);
 
   // Ziehen & Ablegen zum Hochladen
-  page.addEventListener('dragover', (e) => { if (cur) { e.preventDefault(); page.classList.add('drop'); } });
-  page.addEventListener('dragleave', () => page.classList.remove('drop'));
-  page.addEventListener('drop', (e) => { e.preventDefault(); page.classList.remove('drop'); if (cur) upload([...e.dataTransfer.files]); });
+  c.el.addEventListener('dragover', (e) => { if (cur) { e.preventDefault(); c.el.classList.add('drop'); } });
+  c.el.addEventListener('dragleave', () => c.el.classList.remove('drop'));
+  c.el.addEventListener('drop', (e) => { e.preventDefault(); c.el.classList.remove('drop'); if (cur) upload([...e.dataTransfer.files]); });
 
   async function load(path) {
     const d = await api('/api/files/list?path=' + encodeURIComponent(path));
     cur = d.path;
-    uploadBtn.disabled = mkdirBtn.disabled = !cur;
+    parentOf = d.parent;
+    uploadBtn.disabled = mkdirBtn.disabled = upBtn.disabled = !cur;
     renderCrumbs(d.path);
-    const rows = [];
-    if (d.path) rows.push(h('tr', {}, h('td', { class: 'name' }, h('span', { class: 'dirlink', onclick: () => load(d.parent).catch(handleError) }, '⬑ ..')), h('td'), h('td'), h('td')));
-    for (const e of d.entries) {
+    const rows = d.entries.map((e) => {
       const name = e.dir
-        ? h('span', { class: 'dirlink', onclick: () => load(e.path).catch(handleError) }, '📁 ' + e.name)
-        : h('span', {}, '📄 ' + e.name);
+        ? h('span', { class: 'dirlink', onclick: () => load(e.path).catch(handleError) }, icon(cur ? 'folder' : 'drive'), e.name)
+        : h('span', { class: 'dirlink' }, icon('file'), e.name);
       const acts = h('div', { class: 'acts' });
-      if (!e.dir) acts.append(h('a', { class: 'button', href: '/api/files/download?path=' + encodeURIComponent(e.path), download: '' }, 'Laden'));
-      if (d.path) {
+      if (!e.dir) acts.append(h('a', { class: 'button', href: '/api/files/download?path=' + encodeURIComponent(e.path), download: '', title: 'Herunterladen' }, icon('download'), 'Laden'));
+      if (cur) {
         acts.append(h('button', { onclick: () => rename(e) }, 'Umbenennen'));
         acts.append(h('button', { class: 'danger', onclick: () => remove(e) }, 'Löschen'));
       }
-      rows.push(h('tr', {}, h('td', { class: 'name' }, name), h('td', { class: 'num' }, e.dir ? '' : fmtBytes(e.size)),
-        h('td', {}, fmtDate(e.mtime)), h('td', {}, acts)));
-    }
-    if (!d.entries.length) rows.push(h('tr', {}, h('td', { class: 'muted', colspan: '4' }, 'Leerer Ordner')));
+      return h('tr', {}, h('td', { class: 'name' }, name), h('td', { class: 'num' }, e.dir ? '' : fmtBytes(e.size)),
+        h('td', {}, fmtDate(e.mtime)), h('td', {}, acts));
+    });
+    if (!d.entries.length) rows.push(h('tr', {}, h('td', { class: 'muted', colspan: '4' }, 'Leerer Ordner – Dateien hierher ziehen oder „Hochladen“ wählen')));
     tbody.replaceChildren(...rows);
   }
 
   function renderCrumbs(path) {
-    const parts = [h('button', { onclick: () => load('').catch(handleError) }, 'Laufwerke')];
+    const parts = [h('button', { onclick: () => load('').catch(handleError) }, icon('drive'), 'Laufwerke')];
     if (path) {
       const sep = sepOf(path);
       const segs = path.split(sep).filter(Boolean);
       let acc = sep === '/' ? '/' : '';
+      if (sep === '/') parts.push(h('span', { class: 'sep' }, '›'), h('button', { onclick: () => load('/').catch(handleError) }, '/'));
       segs.forEach((s, i) => {
         acc = sep === '/' ? (acc === '/' ? '/' + s : acc + '/' + s) : (i === 0 ? s + '\\' : join(acc, s));
         const target = acc;
-        parts.push(h('span', { class: 'muted' }, '›'), h('button', { onclick: () => load(target).catch(handleError) }, s));
+        parts.push(h('span', { class: 'sep' }, '›'), h('button', { onclick: () => load(target).catch(handleError) }, s));
       });
     }
     crumbs.replaceChildren(...parts);
@@ -80,7 +85,7 @@ export function filesView(main) {
   }
 
   async function remove(e) {
-    const r = await ask(e.name + ' löschen?', {
+    const r = await ask('„' + e.name + '“ löschen?', {
       text: e.dir ? 'Der Ordner wird mit allem Inhalt endgültig gelöscht (kein Papierkorb).' : 'Die Datei wird endgültig gelöscht (kein Papierkorb).',
       ok: 'Löschen', danger: true,
     });
@@ -95,7 +100,7 @@ export function filesView(main) {
       const x = new XMLHttpRequest();
       x.open('POST', '/api/files/upload?dir=' + encodeURIComponent(cur) + '&name=' + encodeURIComponent(file.name) + (overwrite ? '&overwrite=1' : ''));
       x.setRequestHeader('X-Oxygen-CSRF', state.me.csrf);
-      x.upload.onprogress = (e) => { if (e.lengthComputable) progress.textContent = file.name + ': ' + Math.round(e.loaded / e.total * 100) + ' %'; };
+      x.upload.onprogress = (e) => { if (e.lengthComputable) progress.textContent = file.name + ' – ' + Math.round(e.loaded / e.total * 100) + ' %'; };
       x.onload = () => (x.status === 200 ? resolve() : reject(Object.assign(new Error(x.responseText.trim() || 'Fehler ' + x.status), { status: x.status })));
       x.onerror = () => reject(new Error('Verbindung unterbrochen'));
       x.send(file);
@@ -108,7 +113,7 @@ export function filesView(main) {
       try {
         await uploadOne(f, false);
       } catch (e) {
-        if (e.status === 409 && await ask(f.name + ' existiert bereits', { text: 'Überschreiben?', ok: 'Überschreiben', danger: true })) {
+        if (e.status === 409 && await ask('„' + f.name + '“ existiert bereits', { text: 'Soll die vorhandene Datei überschrieben werden?', ok: 'Überschreiben', danger: true })) {
           try { await uploadOne(f, true); } catch (e2) { handleError(e2); }
         } else if (e.status !== 409) {
           handleError(e);

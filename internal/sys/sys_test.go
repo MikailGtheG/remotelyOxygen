@@ -51,3 +51,36 @@ func TestKillProtection(t *testing.T) {
 		t.Fatal("Prozess nicht beendet")
 	}
 }
+
+func TestSamplerDrivesAndCPU(t *testing.T) {
+	s := StartSampler(100*time.Millisecond, 5)
+	// etwas CPU-Last erzeugen, damit der Wert > 0 sein kann
+	end := time.Now().Add(450 * time.Millisecond)
+	for time.Now().Before(end) {
+	}
+	h := s.History()
+	if len(h) < 3 || len(h) > 5 {
+		t.Fatalf("Verlauf: %d Werte", len(h))
+	}
+	for _, x := range h {
+		if x.CPU < 0 || x.CPU > 100 || x.Mem <= 0 || x.Mem > 100 || x.NetIn < 0 {
+			t.Fatalf("unplausibler Messwert %+v", x)
+		}
+	}
+	ds, err := Drives()
+	if err != nil || len(ds) == 0 || ds[0].Total == 0 || ds[0].Free > ds[0].Total {
+		t.Fatalf("Laufwerke: %+v %v", ds, err)
+	}
+	ps, _ := List()
+	withCPUPercent(ps, 1)
+	ps, _ = List()
+	withCPUPercent(ps, 1) // < 0,2 s: noch kein Wert, darf aber nicht negativ sein
+	for _, p := range ps {
+		if p.CPU < 0 || p.CPU > 100 {
+			t.Fatalf("CPU-%%: %+v", p)
+		}
+	}
+	if in := GetInfo("x"); in.CommitTotal < in.MemTotal {
+		t.Fatalf("zugesicherter Speicher kleiner als RAM: %+v", in)
+	}
+}

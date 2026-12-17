@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,7 +21,12 @@ type Info struct {
 	CPUs     int           `json:"cpus"`
 	MemTotal uint64        `json:"mem_total"`
 	MemFree  uint64        `json:"mem_free"`
-	Version  string        `json:"version"`
+	// Zugesicherter Speicher (Windows: Commit-Limit; Linux: RAM + Swap)
+	CommitTotal uint64 `json:"commit_total"`
+	CommitFree  uint64 `json:"commit_free"`
+	CPUModel    string `json:"cpu_model,omitempty"`
+	User        string `json:"interactive_user,omitempty"` // an der Konsole angemeldeter Benutzer
+	Version     string `json:"version"`
 }
 
 type Proc struct {
@@ -31,6 +36,7 @@ type Proc struct {
 	User    string  `json:"user,omitempty"`
 	Mem     uint64  `json:"mem"`      // Arbeitsspeicher (RSS/Working Set) in Byte
 	CPUTime float64 `json:"cpu_time"` // CPU-Zeit in Sekunden seit Start
+	CPU     float64 `json:"cpu"`      // CPU-Last in % seit der letzten Abfrage
 }
 
 func GetInfo(version string) Info {
@@ -86,13 +92,18 @@ func InfoHandler(version string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { writeJSON(w, GetInfo(version)) }
 }
 
+// ProcsHandler: GET ?sort=cpu|mem&limit=N
 func ProcsHandler(w http.ResponseWriter, r *http.Request) {
 	ps, err := List()
 	if err != nil {
 		http.Error(w, "Prozessliste nicht verfügbar", http.StatusInternalServerError)
 		return
 	}
-	sort.Slice(ps, func(i, j int) bool { return ps[i].Mem > ps[j].Mem })
+	withCPUPercent(ps, runtime.NumCPU())
+	sortProcs(ps, r.URL.Query().Get("sort"))
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n < len(ps) {
+		ps = ps[:n]
+	}
 	writeJSON(w, ps)
 }
 
