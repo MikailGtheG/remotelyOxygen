@@ -100,6 +100,9 @@ def main():
             check(heads == ["Systeminformationen", "Ereignisse", "Prozesse", "Netzwerkdatenverkehr", "Laufwerke", "Geplante Tasks",
                             "Zuletzt erfolgte Zugriffe", "Installierte Hotfixes", "Journal"], f"Dashboard-Kästen wie RA: {heads}")
             check("Physischer Speicher" in page.text_content("table.kv"), "Systeminformationen gefüllt")
+            with page.expect_response(lambda r: r.url.endswith("/api/activity") and r.request.method == "POST") as act:
+                page.mouse.move(400, 300); page.mouse.move(420, 320)
+            check(act.value.status == 204, "Eingaben verlängern die Sitzung (/api/activity)")
             wait_js("document.querySelectorAll('.card')[4].querySelectorAll('tbody tr').length > 0")
             check(True, "Laufwerke gefüllt")
             page.click(".card:has(h2:text('Zuletzt erfolgte Zugriffe')) .tog")
