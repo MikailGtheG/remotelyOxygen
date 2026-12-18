@@ -33,8 +33,24 @@ function Stop-Agent {
 # Datenordner vor dem ersten Schreiben absichern: Schlüssel und Konfiguration sind nie für alle lesbar.
 function Protect-Data {
     New-Item -ItemType Directory -Force -Path $Data | Out-Null
-    & icacls $Data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${User}:(OI)(CI)M" /T /C /Q | Out-Null
-    if ($LASTEXITCODE) { throw "Rechte für $Data konnten nicht gesetzt werden" }
+    $root = Get-Item -LiteralPath $Data -Force
+    if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Datenordner ist eine Verknüpfung' }
+    # Nur am Ordner vererbbare Regeln setzen. Dateien brauchen effektive Rechte
+    # und dürfen nach einer Reparatur keine alten expliziten Freigaben behalten.
+    $sid = ([System.Security.Principal.NTAccount]::new($User)).Translate([System.Security.Principal.SecurityIdentifier])
+    $acl = [System.Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($id in 'S-1-5-18', 'S-1-5-32-544', $sid.Value) {
+        $rights = if ($id -eq $sid.Value) { 'Modify' } else { 'FullControl' }
+        $principal = [System.Security.Principal.SecurityIdentifier]::new($id)
+        $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+            $principal, $rights, 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    }
+    Set-Acl -LiteralPath $Data -AclObject $acl
+    if (Get-ChildItem -LiteralPath $Data -Force | Select-Object -First 1) {
+        & icacls (Join-Path $Data '*') /reset /T /L /Q | Out-Null
+        if ($LASTEXITCODE) { throw "Vererbung für $Data konnte nicht gesetzt werden" }
+    }
 }
 
 switch ($Action) {
