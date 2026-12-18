@@ -42,6 +42,20 @@ func TestSetup(t *testing.T) {
 	if cfg, err = config.Load(o.dir); err != nil || cfg.UploadMaxMB != 64 {
 		t.Fatal("Vorhandene Einstellungen überschrieben")
 	}
+	// laufender eigener Agent belegt den Port: Vorabprüfung ok, echtes Konfigurieren nicht
+	busy, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	o.check = true
+	if err := configure(o); err != nil {
+		t.Fatalf("eigener Port bei Vorabprüfung abgelehnt: %v", err)
+	}
+	o.check = false
+	if configure(o) == nil {
+		t.Fatal("belegter Port beim Konfigurieren akzeptiert")
+	}
 }
 
 func TestNetwork(t *testing.T) {

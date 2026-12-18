@@ -58,9 +58,14 @@ func configure(o options) error {
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return fmt.Errorf("Adresse %s nicht verfügbar. Laufenden Agenten schließen oder anderen Port wählen", addr)
+		// Bei der Vorabprüfung darf der Port noch vom eigenen, laufenden Agenten belegt sein:
+		// das Setup beendet ihn vor dem Austausch der Dateien.
+		if !(o.check && ownPort(o.dir, addr)) {
+			return fmt.Errorf("Port in %s ist belegt. Bitte einen anderen Port wählen", addr)
+		}
+	} else {
+		defer ln.Close()
 	}
-	defer ln.Close()
 	if o.check {
 		return nil
 	}
@@ -96,6 +101,20 @@ func configure(o options) error {
 		return os.WriteFile(o.info, []byte(fmt.Sprintf("[Setup]\r\nPort=%s\r\nFingerprint=%s\r\n", port, fingerprint)), 0o600)
 	}
 	return nil
+}
+
+// ownPort: Port gehört laut vorhandener Konfiguration zu diesem Agenten.
+func ownPort(dir, addr string) bool {
+	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
+		return false
+	}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return false
+	}
+	_, a, err1 := net.SplitHostPort(addr)
+	_, b, err2 := net.SplitHostPort(cfg.Listen)
+	return err1 == nil && err2 == nil && a == b
 }
 
 func main() {
