@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -459,6 +460,47 @@ func TestBusyTransferPoolAllowsLogout(t *testing.T) {
 	}
 	if r := c.req("POST", "/auth/logout", "", "", true); r.StatusCode != 200 {
 		t.Fatalf("logout blocked: %d", r.StatusCode)
+	}
+}
+
+func TestStreamSlotsPerSessionAndRole(t *testing.T) {
+	e := newEnv(t, nil)
+	srv := e.srv
+	view := &auth.Session{Identity: auth.Identity{Name: "gast", Role: config.RoleView}, ID: "v1"}
+	adm := &auth.Session{Identity: auth.Identity{Name: "admin", Role: config.RoleAdmin}, ID: "a1"}
+	var rel []func()
+	for i := 0; i < slotsPerSession; i++ {
+		f, ok := srv.acquire(srv.streams, view, true)
+		if !ok {
+			t.Fatalf("Platz %d verweigert", i)
+		}
+		rel = append(rel, f)
+	}
+	if _, ok := srv.acquire(srv.streams, view, true); ok {
+		t.Fatal("mehr als slotsPerSession für eine Sitzung")
+	}
+	// weitere Nicht-Admin-Sitzungen füllen den Anteil für Nicht-Admins
+	for i := 0; ; i++ {
+		v := &auth.Session{Identity: view.Identity, ID: "v" + strconv.Itoa(i+2)}
+		f, ok := srv.acquire(srv.streams, v, true)
+		if !ok {
+			break
+		}
+		rel = append(rel, f)
+	}
+	if len(rel) != lowSlotsMax {
+		t.Fatalf("Nicht-Admins belegen %d statt %d Plätze", len(rel), lowSlotsMax)
+	}
+	f, ok := srv.acquire(srv.streams, adm, true)
+	if !ok {
+		t.Fatal("Admin ausgesperrt, obwohl Gäste alles belegen wollen")
+	}
+	rel = append(rel, f)
+	for _, f := range rel {
+		f()
+	}
+	if len(srv.slots) != 0 || srv.lowSlots != 0 || len(srv.streams) != 0 {
+		t.Fatalf("Plätze nicht freigegeben: %v %d %d", srv.slots, srv.lowSlots, len(srv.streams))
 	}
 }
 

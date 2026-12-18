@@ -132,6 +132,9 @@ function buildNav() {
 // ------------------------------------------------------------------ Anmeldung
 
 async function showLogin(message) {
+  state.me = null;
+  lastActivity = -Infinity;
+  if (cleanup) { try { cleanup(); } catch (_) { /* Ansicht ist schon weg */ } cleanup = null; }
   stopMini();
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
@@ -232,6 +235,20 @@ export function handleError(e) {
   if (e instanceof AuthError) { showLogin('Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.'); return; }
   toast(e.message || String(e), true);
 }
+// Nur echte Eingaben halten die Sitzung offen (Maus, Tastatur, auch in Fernsteuerung und Terminal).
+// Abfragen im Hintergrund zählen bewusst nicht; höchstens eine Meldung alle 60 Sekunden.
+let lastActivity = -Infinity;
+function reportActivity(e) {
+  if (!e.isTrusted || !state.me || document.hidden) return;
+  const now = performance.now();
+  if (now - lastActivity < 60000) return;
+  lastActivity = now;
+  api('/api/activity', { method: 'POST' }).catch(handleError);
+}
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel']) {
+  window.addEventListener(type, reportActivity, { passive: true, capture: true });
+}
+
 window.addEventListener('unhandledrejection', (e) => { handleError(e.reason); e.preventDefault(); });
 
 // Einladungslink: https://rechner:2000/#/einladung/<id>.<geheimnis> – einlösen, dann zur Fernsteuerung
