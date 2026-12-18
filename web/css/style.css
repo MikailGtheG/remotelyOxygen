@@ -442,7 +442,7 @@ svg.pi { color: var(--silver-4); }
 .kvl dt { color: var(--muted); padding-right: var(--s4); }
 .kvl dd { overflow-wrap: anywhere; }
 .kvl > :nth-last-child(-n+2) { border-bottom: 0; }
-.fg { display: grid; grid-template-columns: 220px minmax(0, 520px); gap: var(--s3) var(--s4); align-items: start; }
+.fg { --fg-l: 220px; --fg-c: 520px; display: grid; grid-template-columns: var(--fg-l) minmax(0, var(--fg-c)); gap: var(--s3) var(--s4); align-items: start; }
 .fg > label { padding-top: 6px; color: var(--text); font-size: 13.5px; }
 .fg-c { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
 .fg-c > input:not([type=checkbox]), .fg-c > select, .fg-c > textarea { width: 100%; }
@@ -452,6 +452,8 @@ dialog .fg { grid-template-columns: 160px minmax(0, 1fr); }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); }
 .panel > h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .panel > .bar { justify-content: flex-end; padding-top: var(--s4); border-top: 1px solid var(--silver-1); }
+/* Formular-Fußleiste endet bündig mit der Eingabespalte (Beschriftung 220 + Abstand 16 + Feld 520) */
+.panel:has(> .fg) > .bar { max-width: calc(220px + var(--s4) + 520px); }
 .note { display: flex; gap: var(--s2); align-items: flex-start; margin: 0; font-size: 13px; color: var(--muted); }
 .note svg.i { width: 16px; height: 16px; margin-top: 2px; color: var(--blue-d); }
 .note.warn svg.i { color: var(--yellow-d); }

@@ -1,6 +1,6 @@
 // Computereinstellungen (Umgebungsvariablen, virtueller Speicher, Zeit, Freigaben, automatische Prioritäten)
 // und Einstellungen von remotelyOxygen (Erscheinungsbild, Netzwerk, Protokollierung, Fernsteuerung, Erweitert, Updates).
-import { h, api, toast, fmtDate, fmtNum } from '../util.js';
+import { h, api, toast, fmtDate, fmtNum, fmtBytes } from '../util.js';
 import { icon } from '../icons.js';
 import { handleError } from '../app.js';
 import { page, table, fill, tool, kv, confirm, dialogForm, post, input, select, check, form, note, stateTag } from '../ui.js';
@@ -47,7 +47,9 @@ export function infoView(main, title, sub, url, refreshMs = 0) {
   const box = h('section', { class: 'panel' }, h('p', { class: 'muted' }, 'Wird geladen …'));
   p.append(box);
   const load = () => api(url).then((d) => {
-    const parts = [kv(d.info.map((x) => [x.k, x.v]))];
+    // Rohwerte wie „3095356 kB“ (Linux /proc) lesbar machen
+    const val = (v) => { const m = /^(\d+) kB$/.exec(String(v)); return m ? fmtBytes(Number(m[1]) * 1024) : v; };
+    const parts = [d.info.length ? kv(d.info.map((x) => [x.k, val(x.v)])) : h('p', { class: 'muted' }, 'Keine Angaben verfügbar')];
     if (d.head && d.table && d.table.length) {
       parts.push(h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, ...d.head.map((x) => h('th', {}, x)))),
         h('tbody', {}, ...d.table.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c)))))));
@@ -189,7 +191,7 @@ function updatesView(main) {
         ['Verfügbar', a ? a.version + ' (' + (a.channel === 'beta' ? 'Beta' : 'Stabil') + ', veröffentlicht ' + fmtDate(a.published) + ')' : '–'],
         ['Verteilung', a ? (a.rollout < 100 ? a.rollout + ' % der Rechner – dieser Rechner ist ' + (s.eligible ? 'dabei' : 'noch nicht dabei') : 'alle Rechner') : '–'],
         ['Heruntergeladen', s.ready ? 'ja, geprüft' : 'nein'], ['Agent-Kennung', h('code', {}, s.agent_id)]]),
-      a && a.notes ? h('details', { class: 'notes' }, h('summary', {}, 'Versionshinweise'), h('pre', {}, a.notes)) : null);
+      ...(a && a.notes ? [h('details', { class: 'notes' }, h('summary', {}, 'Versionshinweise'), h('pre', {}, a.notes))] : []));
     const se = s.settings;
     const mode = select(MODES, se.mode), channel = select([['stable', 'Stabil'], ['beta', 'Beta (Vorabversionen)']], se.channel);
     const win = input(se.window, { placeholder: '03:00-05:00' }), url = input(se.manifest_url, { spellcheck: 'false' });

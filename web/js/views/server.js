@@ -92,7 +92,7 @@ function alertsView(main) {
   const rulesT = table({ columns: [
     { key: 'kind', label: 'Bedingung', render: (r) => kindLabel(r.kind) },
     { key: 'threshold', label: 'Grenze', num: true, width: 's', render: (r) => (r.kind === 'service' || r.kind === 'start' ? '' : fmtNum(r.threshold)) },
-    { key: 'minutes', label: 'Dauer (min)', num: true, width: 's', render: (r) => (r.kind === 'cpu' || r.kind === 'mem' ? fmtNum(r.minutes) : '') },
+    { key: 'minutes', label: 'Dauer (min)', num: true, width: 'm', render: (r) => (r.kind === 'cpu' || r.kind === 'mem' ? fmtNum(r.minutes) : '') },
     { key: 'target', label: 'Ziel', cls: 'mono', render: (r) => r.target || (r.kind === 'disk' ? 'alle Laufwerke' : '') }],
   select: true, filter: false, empty: 'Keine Regeln',
   toolbar: [tool('plus', 'Regel hinzufügen …', addRule), tool('delete', 'Entfernen', () => { const r = rulesT.selected(); if (r) { cfg.rules = cfg.rules.filter((x) => x !== r); rulesT.set(cfg.rules); } }, { danger: true })] });

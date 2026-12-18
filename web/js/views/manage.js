@@ -57,7 +57,7 @@ function eventsView(main) {
       { key: 'level', label: 'Ebene', width: 'm', render: (e) => stateTag(e.level) },
       { key: 'time', label: 'Datum und Uhrzeit', width: 'l', render: (e) => fmtDate(e.time, true), value: (e) => e.time },
       { key: 'source', label: 'Quelle', width: 'l' },
-      { key: 'id', label: 'Ereignis-ID', num: true, width: 's', render: (e) => (e.id ? String(e.id) : '') },
+      { key: 'id', label: 'Ereignis-ID', num: true, width: 'm', render: (e) => (e.id ? String(e.id) : '') },
       { key: 'message', label: 'Meldung', cls: 'clip', render: (e) => (e.message || '').split('\n')[0] },
     ],
     select: true, toolbar: [logSel, lvlSel, nSel],
