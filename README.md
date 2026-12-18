@@ -52,14 +52,15 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 
 ### Windows
 
-```powershell
-# im Ordner mit oxygen-agent-windows-amd64.exe, PowerShell als Administrator:
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Port 2000
-```
+1. Im erfolgreichen GitHub-Actions-Lauf **Windows-Setup** das Artefakt **remotelyOxygen-Windows-Setup** herunterladen und entpacken. Den SHA-256-Wert der EXE mit dem Wert im Build-Protokoll abgleichen. Dieser Testbuild hat keine Authenticode-Signatur.
+2. **remotelyOxygen-Setup.exe** im eigenen Benutzerkonto öffnen. Der Assistent wählt x64 oder ARM64 aus. Für die Installation ist kein PowerShell-Skript erforderlich.
+3. Zielordner und Zugriff wählen. Standardmäßig ist die Anmeldung nur auf diesem PC erreichbar. Für Netzwerkzugriff die zugelassene Quell-IP oder ein CIDR-Netz angeben. Lokaler Zugriff bleibt möglich. Die Windows-Firewall wird nicht verändert.
+4. Einen freien HTTPS-Port wählen (Standard 2000). Uploadlimit, Aufbewahrung der Audit-Einträge und optionalen Start bei Anmeldung festlegen.
+5. Agent starten, im Browser beispielsweise `https://127.0.0.1:2000` öffnen und vor der Anmeldung den SHA-256-Fingerabdruck des TLS-Zertifikats mit der Abschlussseite vergleichen. Bei der Erstinstallation ist die Windows-Gruppe **Administratoren** zugelassen. Bei Fernzugriff zeigt der Agent einen lokalen Hinweis.
 
-Danach `https://<rechner>:2000` öffnen, die Zertifikatswarnung einmalig bestätigen und mit einem Konto aus der Gruppe **Administratoren** anmelden. Welche Gruppen welche Rolle bekommen, steht in `C:\ProgramData\remotelyOxygen\config.json` (Beispiel: [docs/config.beispiel.json](docs/config.beispiel.json)). Den Fingerabdruck des Zertifikats gibt `oxygen-agent.exe -init` aus.
+Die EXE installiert für den aktuellen Benutzer. Das sichtbare Agentenfenster bleibt während des Betriebs geöffnet. Die Rechte des Agenten entsprechen diesem Benutzerkonto. Der Agent läuft nicht als Windows-Dienst. Automatische Updates sind bei Entwicklungsbuilds deaktiviert.
 
-In Phase 1 läuft der Agent im Kontext des angemeldeten Benutzers (Aufgabenplanung bei Anmeldung). Sperrbildschirm und UAC-Dialoge sind deshalb erst mit dem Dienst aus Phase 2 bedienbar.
+Zum Ändern den Agenten beenden und das Setup erneut öffnen. Die Voreinstellung übernimmt die vorhandene Konfiguration. Die alternative Auswahl ersetzt Port, Netzwerkfreigabe, Uploadlimit und Aufbewahrung und schaltet Verbindungshinweise ein. Zertifikate und Anmelderegeln bleiben erhalten. Die Deinstallation über Windows entfernt das Programm. Konfiguration, Schlüssel und Protokolle bleiben in `%LOCALAPPDATA%\remotelyOxygen\Data`. Das bisherige systemweite Setup in `%ProgramData%` wird nicht migriert. Vorhandene Installationen nicht parallel auf demselben Port betreiben.
 
 ### Linux
 

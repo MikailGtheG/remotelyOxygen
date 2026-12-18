@@ -18,6 +18,8 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -208,7 +210,7 @@ func TestCSRFOriginAndRoles(t *testing.T) {
 		t.Fatal("Login admin")
 	}
 	dir := t.TempDir()
-	body := `{"path":"` + dir + `/neu"}`
+	body := `{"path":"` + filepath.ToSlash(dir) + `/neu"}`
 	if r := admin.req("POST", "/api/files/mkdir", body, "", false); r.StatusCode != 403 {
 		t.Errorf("ohne CSRF-Token: %d", r.StatusCode)
 	}
@@ -303,12 +305,18 @@ func TestLogoutAndFixation(t *testing.T) {
 
 func wsDial(t *testing.T, e *env, c *client, path, origin string) int {
 	t.Helper()
+	status, conn := openSocket(t, e, c, path, origin)
+	conn.Close()
+	return status
+}
+
+func openSocket(t *testing.T, e *env, c *client, path, origin string) (int, *tls.Conn) {
+	t.Helper()
 	u, _ := url.Parse(e.ts.URL)
 	conn, err := tls.Dial("tcp", u.Host, &tls.Config{InsecureSkipVerify: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
 	var ck []string
 	for _, x := range c.c.Jar.Cookies(u) {
 		ck = append(ck, x.Name+"="+x.Value)
@@ -320,7 +328,25 @@ func wsDial(t *testing.T, e *env, c *client, path, origin string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.StatusCode
+	return resp.StatusCode, conn
+}
+
+func TestLogoutClosesInput(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	c.login(t, "admin", "richtig-123")
+	status, conn := openSocket(t, e, c, "/api/remote/input", e.ts.URL)
+	defer conn.Close()
+	if status != 101 {
+		t.Fatalf("upgrade: %d", status)
+	}
+	if r := c.req("POST", "/auth/logout", "", "", true); r.StatusCode != 200 {
+		t.Fatalf("logout: %d", r.StatusCode)
+	}
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.Copy(io.Discard, conn); os.IsTimeout(err) {
+		t.Fatal("socket still open after logout")
+	}
 }
 
 func TestWebSocketOriginAndRole(t *testing.T) {
@@ -406,5 +432,32 @@ func TestOIDCCallback(t *testing.T) {
 	groups = []string{"andere-gruppe"}
 	if r := flow(e.client(), false); r.Header.Get("Location") != "/?fehler=rolle" {
 		t.Fatalf("Gruppe ohne Rolle: %s", r.Header.Get("Location"))
+	}
+}
+
+func TestActivityRequiresCSRF(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	c.login(t, "gast", "gast-123")
+	if r := c.req("POST", "/api/activity", "", "", false); r.StatusCode != 403 {
+		t.Fatalf("activity without token: %d", r.StatusCode)
+	}
+	if r := c.req("POST", "/api/activity", "", "", true); r.StatusCode != 204 {
+		t.Fatalf("activity with token: %d", r.StatusCode)
+	}
+}
+
+func TestBusyTransferPoolAllowsLogout(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	c.login(t, "admin", "richtig-123")
+	for i := 0; i < cap(e.srv.bulk); i++ {
+		e.srv.bulk <- struct{}{}
+	}
+	if r := c.req("GET", "/api/files/tree", "", "", false); r.StatusCode != 429 {
+		t.Fatalf("transfer limit: %d", r.StatusCode)
+	}
+	if r := c.req("POST", "/auth/logout", "", "", true); r.StatusCode != 200 {
+		t.Fatalf("logout blocked: %d", r.StatusCode)
 	}
 }

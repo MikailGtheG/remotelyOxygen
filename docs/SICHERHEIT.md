@@ -69,3 +69,9 @@ Jede ändernde Aktion steht im Audit-Log; Passwörter werden nie protokolliert. 
 - Terminal und Dateiverwaltung laufen mit den Rechten des Agent-Prozesses. In Phase 1 sind das die Rechte des Benutzers, unter dem der Agent läuft, und deshalb nur mit Rolle `admin` erreichbar. Ab Phase 2 läuft der Agent als SYSTEM, dann werden Terminal und Dateien mit dem Token des angemeldeten Windows-Kontos ausgeführt.
 - Ohne Dienst (Phase 1) keine Bedienung von Sperrbildschirm, Anmeldemaske und UAC.
 - Linux: Anmeldung in Phase 1 nur über OIDC. Lokale Linux-Konten (PAM) folgen in Phase 3.
+
+### Sitzungsende und Belastungsgrenzen
+
+Abmelden, administratives Beenden, Ablauf und Widerruf von Gastzugängen schließen auch bestehende Terminal-, Eingabe- und Bildverbindungen. Leseabfragen im Hintergrund verlängern die Sitzung nicht. Schreibende Aktionen und `POST /api/activity` mit gültigem Origin und CSRF-Token verlängern die Leerlauffrist. Die absolute Frist und die Endzeit für Gäste bleiben unverändert.
+
+Der Agent begrenzt Terminal-, Bild- und Eingabeverbindungen zusammen auf 16 und aufwendige Dateioperationen auf 8. Bei Überlastung antwortet er mit HTTP 429. Abmelden bleibt möglich. Beim Fortsetzen eines Uploads wird zuerst eine temporäre Datei aufgebaut. Das Größenlimit gilt für das gesamte Ergebnis. Die Inhaltsprüfung des vorhandenen Dateianfangs muss der Client vornehmen.

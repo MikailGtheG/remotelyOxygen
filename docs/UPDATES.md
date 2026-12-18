@@ -120,3 +120,7 @@ Wird er bekannt, muss eine neue Version mit neuem öffentlichen Schlüssel von H
 
 Solange das Repository privat ist, erreichen Agenten die GitHub-Downloads nicht ohne Anmeldung. Dann einen
 Spiegel verwenden (`oxygen-release mirror` liest mit `GITHUB_TOKEN`).
+
+### Prüfungen beim Versionswechsel
+
+Beim Eintritt ins Wartungsfenster prüft der Agent auch vor Ablauf des normalen Intervalls auf Updates. Nach dem Download prüft er das Zeitfenster vor dem Austausch erneut. Für die Installation verifiziert er das zwischengespeicherte Manifest nochmals mit dem konfigurierten Schlüssel. Der Agent speichert den Rollback-Zustand vor dem Austausch. Kann er die Bestätigung nach dem Neustart nicht speichern, bleibt die Sicherung erhalten.

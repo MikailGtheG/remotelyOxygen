@@ -1,0 +1,122 @@
+// Konfigurationshelfer des grafischen Windows-Installationsprogramms.
+package main
+
+import (
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/config"
+)
+
+type options struct {
+	dir, network, info string
+	port, upload, days int
+	keep, check        bool
+}
+
+func (o options) listen() (string, []string, error) {
+	if o.port < 1 || o.port > 65535 || o.upload < 1 || o.upload > 1048576 || o.days < 0 || o.days > 3650 {
+		return "", nil, errors.New("Port, Dateigrenze oder Aufbewahrung ungültig")
+	}
+	host := "127.0.0.1"
+	allow := []string{"127.0.0.1/32", "::1/128"}
+	if o.network != "" {
+		n, err := config.ParseCIDR(o.network)
+		if err != nil {
+			return "", nil, errors.New("Bitte eine gültige IP-Adresse oder ein CIDR-Netz angeben")
+		}
+		if bits, _ := n.Mask.Size(); bits == 0 {
+			return "", nil, errors.New("Bitte den Zugriff auf ein konkretes Netz beschränken")
+		}
+		host = ""
+		allow = append(allow, n.String())
+	}
+	return net.JoinHostPort(host, strconv.Itoa(o.port)), allow, nil
+}
+
+func configure(o options) error {
+	addr, allow, err := o.listen()
+	if err != nil {
+		return err
+	}
+	var cfg *config.Config
+	if o.keep {
+		if _, err := os.Stat(filepath.Join(o.dir, "config.json")); err != nil {
+			return err
+		}
+		cfg, err = config.Load(o.dir)
+		if err != nil {
+			return err
+		}
+		addr = cfg.Listen
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("Adresse %s nicht verfügbar. Laufenden Agenten schließen oder anderen Port wählen", addr)
+	}
+	defer ln.Close()
+	if o.check {
+		return nil
+	}
+	if cfg == nil {
+		cfg, err = config.Load(o.dir)
+		if err != nil {
+			return err
+		}
+	}
+	cert, key, fingerprint, err := cfg.EnsureCert()
+	if err != nil {
+		return err
+	}
+	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+		return err
+	}
+	if !o.keep {
+		err = cfg.Change(func(n *config.Config) error {
+			n.Listen, n.Allow = addr, allow
+			n.UploadMaxMB, n.AuditKeepDays = o.upload, o.days
+			n.Remote = &config.Remote{NotifyUser: true}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if o.info != "" {
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(o.info, []byte(fmt.Sprintf("[Setup]\r\nPort=%s\r\nFingerprint=%s\r\n", port, fingerprint)), 0o600)
+	}
+	return nil
+}
+
+func main() {
+	var o options
+	flag.StringVar(&o.dir, "data", "", "Datenverzeichnis")
+	flag.StringVar(&o.network, "network", "", "Freigegebene IP-Adresse oder CIDR")
+	flag.StringVar(&o.info, "info", "", "Ergebnis für das Setup")
+	flag.IntVar(&o.port, "port", 2000, "HTTPS-Port")
+	flag.IntVar(&o.upload, "upload", 4096, "Uploadlimit in MiB")
+	flag.IntVar(&o.days, "days", 90, "Protokollaufbewahrung in Tagen")
+	flag.BoolVar(&o.keep, "keep", false, "Bestehende Einstellungen übernehmen")
+	flag.BoolVar(&o.check, "check", false, "Nur prüfen")
+	flag.Parse()
+	if o.dir == "" {
+		os.Exit(2)
+	}
+	if err := configure(o); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		if o.info != "" {
+			os.WriteFile(o.info, []byte("\xef\xbb\xbf"+err.Error()), 0o600)
+		}
+		os.Exit(1)
+	}
+}

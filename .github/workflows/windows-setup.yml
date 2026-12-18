@@ -1,0 +1,68 @@
+name: Windows-Setup
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installationsdialoge kompilieren
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          foreach ($file in 'oxygen-setup.exe','oxygen-agent-windows-amd64.exe','oxygen-agent-windows-arm64.exe') {
+            Set-Content "dist/$file" 'Prüfdatei'
+          }
+          & $compiler deploy/windows/setup.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item dist/*.exe
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - name: Konfigurationshelfer testen
+        run: |
+          go test ./cmd/oxygen-setup
+          if ($LASTEXITCODE) { exit 1 }
+          go vet ./cmd/oxygen-setup
+      - name: Setup für x64 und ARM64 bauen
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $env:CGO_ENABLED = '0'
+          go build -trimpath -buildvcs=false -o dist/oxygen-setup.exe ./cmd/oxygen-setup
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($arch in 'amd64','arm64') {
+            $env:GOARCH = $arch
+            go build -trimpath -buildvcs=false -ldflags "-s -w" -o "dist/oxygen-agent-windows-$arch.exe" ./cmd/oxygen-agent
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          & $compiler deploy/windows/setup.iss
+      - name: Installation, erneute Installation und Deinstallation prüfen
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$env:RUNNER_TEMP\Oxygen Test"
+          $cfg = "$env:LOCALAPPDATA\remotelyOxygen\Data\config.json"
+          function Install-TestSetup {
+            $proc = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`" /LOG=`"$env:RUNNER_TEMP\setup.log`"" -PassThru -Wait
+            if ($proc.ExitCode) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "Setup: $($proc.ExitCode)" }
+          }
+          Install-TestSetup
+          if ((Get-Content $cfg -Raw | ConvertFrom-Json).listen -ne '127.0.0.1:2000') { throw 'Falsche Bindung' }
+          if (!(Test-Path "$dir\oxygen-agent.exe")) { throw 'Agent fehlt' }
+          $before = (Get-FileHash $cfg).Hash
+          Install-TestSetup
+          if ((Get-FileHash $cfg).Hash -ne $before) { throw 'Einstellungen überschrieben' }
+          $proc = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($proc.ExitCode -or (Test-Path "$dir\oxygen-agent.exe") -or !(Test-Path $cfg)) { throw 'Fehler beim Entfernen' }
+          Get-FileHash dist/remotelyOxygen-Setup.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remotelyOxygen-Windows-Setup
+          path: dist/remotelyOxygen-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
