@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"image"
 	"image/draw"
@@ -57,6 +58,12 @@ func layout(d desktop.Desktop) []Monitor {
 		}
 		return out[i].ID < out[j].ID
 	})
+	// Bei einer Änderung kann ein anderer Bildschirm die alte Position einnehmen.
+	// Die sortierte Liste macht die ID unabhängig von der Reihenfolge der Abfrage.
+	digest := sha256.Sum256([]byte(fmt.Sprint(out)))
+	for i := range out {
+		out[i].ID += fmt.Sprintf("-%x", digest[:12])
+	}
 	return out
 }
 
