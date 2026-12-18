@@ -17,6 +17,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Ordnerrechte vor dem Build prüfen
+        shell: powershell
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'oxygen-permissions'
+          $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+          & .\deploy\windows\task.ps1 -Action Prepare -Data $folder -User $account
+          $sample = Join-Path $folder 'probe.txt'
+          Set-Content -LiteralPath $sample -Value 'Prüfung'
+          & .\deploy\windows\task.ps1 -Action Prepare -Data $folder -User $account
+          if ((Get-Content -LiteralPath $sample) -ne 'Prüfung') { throw 'Datei nicht mehr lesbar' }
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24.7'
@@ -56,8 +66,19 @@ jobs:
           if (!(Get-ScheduledTask -TaskName remotelyOxygen -ErrorAction SilentlyContinue)) { throw 'Geplante Aufgabe fehlt' }
           $acl = (Get-Acl "$env:ProgramData\remotelyOxygen").Access | Where-Object { $_.IdentityReference -match 'Users|Benutzer' }
           if ($acl) { throw 'Datenordner für alle Benutzer lesbar' }
+          function Test-DataAccess {
+            foreach ($file in $cfg, (Join-Path (Split-Path $cfg) 'key.pem')) {
+              $rules = (Get-Acl -LiteralPath $file).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+              $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+              $permitted = @('S-1-5-18', 'S-1-5-32-544', $user)
+              if ($rules | Where-Object { $_.IdentityReference.Value -notin $permitted }) { throw 'Unerwartete Datenfreigabe' }
+              if (!($rules | Where-Object { $_.IdentityReference.Value -eq $user -and $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadData) })) { throw 'Leserecht fehlt' }
+            }
+          }
+          Test-DataAccess
           $before = (Get-FileHash $cfg).Hash
           Install-TestSetup
+          Test-DataAccess
           if ((Get-FileHash $cfg).Hash -ne $before) { throw 'Einstellungen überschrieben' }
           $proc = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           Start-Sleep 2
