@@ -27,7 +27,7 @@ func (o options) listen() (string, []string, error) {
 	host := "127.0.0.1"
 	allow := []string{"127.0.0.1/32", "::1/128"}
 	if o.network != "" {
-		_, n, err := config.ParseCIDR(o.network)
+		n, err := config.ParseCIDR(o.network)
 		if err != nil {
 			return "", nil, errors.New("Bitte eine gültige IP-Adresse oder ein CIDR-Netz angeben")
 		}

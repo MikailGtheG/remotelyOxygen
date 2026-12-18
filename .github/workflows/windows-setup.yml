@@ -10,6 +10,17 @@ jobs:
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
+      - name: Installationsdialoge kompilieren
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          foreach ($file in 'oxygen-setup.exe','oxygen-agent-windows-amd64.exe','oxygen-agent-windows-arm64.exe') {
+            Set-Content "dist/$file" 'Prüfdatei'
+          }
+          & $compiler deploy/windows/setup.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item dist/*.exe
       - uses: actions/setup-go@v5
         with:
           go-version: '1.24.7'
@@ -22,8 +33,6 @@ jobs:
       - name: Setup für x64 und ARM64 bauen
         run: |
           $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
-          New-Item -ItemType Directory -Force dist | Out-Null
           $env:CGO_ENABLED = '0'
           go build -trimpath -buildvcs=false -o dist/oxygen-setup.exe ./cmd/oxygen-setup
           if ($LASTEXITCODE) { exit 1 }
