@@ -26,6 +26,19 @@ jobs:
           gofmt -d .
           GOOS=windows GOARCH=arm64 go vet ./...
           sh build.sh
+          for os in windows linux; do
+            suffix=""
+            if [ "$os" = windows ]; then suffix=.exe; fi
+            for arch in amd64 arm64; do
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "dist/oxygen-server-$os-$arch$suffix" ./cmd/oxygen-server
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oxygen-server
+          path: dist/oxygen-server-*
+          retention-days: 30
+          if-no-files-found: error
   race:
     runs-on: ubuntu-latest
     timeout-minutes: 10
