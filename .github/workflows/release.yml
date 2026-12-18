@@ -1,0 +1,45 @@
+# Veröffentlicht ein Release, wenn ein Tag v* gepusht wird.
+# Signiert wird NICHT hier: das Manifest wurde offline signiert und liegt in release/v<version>/.
+# Der Workflow baut die Programme bit-genau neu, prüft sie gegen die Signatur und lädt sie hoch.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - name: Tests
+        run: |
+          test -z "$(gofmt -l .)"
+          for os in linux windows; do GOOS=$os go vet ./...; done
+          go test -count=1 ./...
+      - name: Reproduzierbar bauen und gegen das signierte Manifest prüfen
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          sh scripts/release.sh verify "$V"
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          PRE=""
+          case "$V" in *-*) PRE="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" $PRE \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "remotelyOxygen $V" \
+            --notes-file "release/v$V/NOTES.md" \
+            dist/oxygen-agent-* dist/install.ps1 dist/oxygen-agent.service \
+            dist/manifest.json dist/manifest.json.sig dist/SHA256SUMS

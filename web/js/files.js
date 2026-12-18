@@ -530,8 +530,8 @@ export function filesView(main) {
   if (local.kind === 'stage') {
     L.hint.classList.remove('hidden');
     L.hint.append(icon('info'), h('span', {},
-      'Dieser Browser gibt keinen direkten Zugriff auf lokale Ordner. Dateien hier ablegen oder hinzufügen; Downloads landen im Download-Ordner. ',
-      'In Brave: ', h('b', {}, 'brave://flags/#file-system-access-api'), ' aktivieren, dann arbeitet die linke Seite mit echten Ordnern.'));
+      'Dieser Browser gibt Webseiten keinen direkten Zugriff auf lokale Ordner (z. B. Firefox, Safari oder Brave ohne Freigabe). ',
+      'Dateien hier ablegen oder hinzufügen; Downloads landen im Download-Ordner. Alle Funktionen bleiben nutzbar.'));
   }
 
   function pickStage(dirs) {

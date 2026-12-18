@@ -3,41 +3,54 @@
 **Moderne, quelloffene Fernwartung im Browser** für Windows und Linux: Fernsteuerung, Dateien, Terminal und Systemverwaltung. Funktional orientiert an RemotelyAnywhere, technisch eine Neuentwicklung mit Sicherheit als Grundlage.
 
 - **Ein Binary pro Rechner**, geschrieben in Go, nur mit der Standardbibliothek, ohne CGO und ohne Laufzeit-Abhängigkeiten.
-- **Im Browser** (Chrome, Brave, Edge, Firefox): keine Plugins, kein ActiveX, kein Java.
+- **In jedem aktuellen Browser** (Chromium-basiert wie Edge/Chrome/Brave/Opera, Firefox, Safari; Desktop und Tablet): keine Plugins, kein ActiveX, kein Java.
 - **Anmeldung** mit Windows-Konto oder per OIDC/SSO (z. B. Authentik), Rollen `admin` und `view`.
 - **Sicher ab Werk:** TLS 1.2+/1.3, strenge CSP, CSRF- und Origin-Schutz, Login-Drosselung, Audit-Log. Details in [docs/SICHERHEIT.md](docs/SICHERHEIT.md).
 
 Lizenz: [AGPL-3.0](LICENSE)
 
-## Stand (Phase 1)
+## Funktionen
 
-| Funktion | Windows | Linux |
-|---|---|---|
-| Anmeldung mit Windows-Konto (Gruppen-SID → Rolle) | ✅ | – |
-| Anmeldung per OIDC (Code + PKCE, RS256/ES256, Gruppen → Rolle) | ✅ | ✅ |
-| Fernsteuerung: Live-Bild, Maus inkl. Ziehen/Mausrad, Tastatur (Scancodes, Layout des Zielrechners) | ✅ | Phase 3 (X11) |
-| Fernsteuerung nur ansehen (Rolle `view`) | ✅ | Phase 3 |
-| Dateitransfer wie RA: zwei Fenster (Lokal / Remote), Kopieren/Verschieben (F5/F6) inkl. Ordnern, Fortsetzen abgebrochener Übertragungen, Konfliktabfrage, Replizieren, Ordner synchronisieren, Ziehen & Ablegen, Suchen, Muster-Auswahl, Textdateien bearbeiten, Eigenschaften/Attribute, Papierkorb | ✅ | ✅ |
-| Lokale Seite mit echten Ordnern (File System Access: Edge, Chrome; Brave per `brave://flags/#file-system-access-api`), sonst Ablage + Browser-Download (Ordner als ZIP) | ✅ | ✅ |
-| Host-Bildschirmüberwachung (auch Admins bewusst nur ansehen, serverseitig erzwungen) | ✅ | Phase 3 |
-| Terminal: PowerShell/cmd (ConPTY), Bash/sh (PTY) | ✅ | ✅ |
-| Prozesse anzeigen und beenden (systemkritische sind gesperrt) | ✅ | ✅ |
-| Systeminfo (OS, Laufzeit, CPU, RAM) | ✅ | ✅ |
-| Audit-Log (JSON Lines) aller Anmeldungen und Änderungen | ✅ | ✅ |
+Die Menüstruktur entspricht RemotelyAnywhere 12, ohne Platzhalter:
+
+| Bereich | Inhalt | Windows | Linux |
+|---|---|---|---|
+| Dashboard | Systeminformationen, Ereignisse, Prozesse, Netzwerkverkehr, Laufwerke, geplante Tasks, Zugriffe, Hotfixes | ✅ | ✅ |
+| Fernsteuerung | Live-Bild, Maus, Tastatur (Scancodes), Lupe, Zwischenablage, Hinweis an den lokalen Benutzer, nur ansehen | ✅ | Phase 3 |
+| Dateitransfer | Zwei-Fenster-Commander wie RA, Fortsetzen, Synchronisieren, ZIP, Editor | ✅ | ✅ |
+| Desktopfreigabe | Einladungslink für Gäste (einmalig, befristet, wahlweise mit Steuerung) | ✅ | ✅ |
+| Dialog | Chat mit dem lokalen Benutzer, Nachricht als Fenster | ✅ | ✅ |
+| Computerverwaltung | Benutzer, Ereignisanzeige, Dienste, Prozesse mit Programmsymbolen und Priorität, Treiber, Registrierungseditor, Eingabeaufforderung, Neustartoptionen, Host-Bildschirmüberwachung | ✅ | ✅ (soweit es das System hat) |
+| Computereinstellungen | Umgebungsvariablen, virtueller Speicher, Zeit, freigegebene Ordner, automatische Prioritäten | ✅ | teilweise |
+| Serverfunktionen | Portweiterleitung mit Status, Active Directory | ✅ | ✅ |
+| Geplante Tasks & Meldungen | Aufgabenplanung, Meldungen per E-Mail (CPU, Speicher, Laufwerk, Dienst, Anmeldungen) | ✅ | ✅ |
+| Leistungsinformationen | Übersicht, Laufwerkskapazität, Partitionen, offene Ports, geöffnete Dateien, DLLs, Anwendungen, Hardware, Gerätetreiber | ✅ | ✅ |
+| Sicherheit | Zugriffssteuerung, IP-Sperren, IP-Filter, Protokoll, Zertifikat, Kennwort, aktive Sitzungen | ✅ | ✅ |
+| Einstellungen | Erscheinungsbild (hell/dunkel), Netzwerk, Protokollierung, Fernsteuerung, erweitert, **Updates** | ✅ | ✅ |
+
+## Updates und Verteilung
+
+Releases werden offline mit Ed25519 signiert und auf GitHub veröffentlicht. Agenten aktualisieren sich
+selbst: im Wartungsfenster, gestaffelt nach Prozent, über Kanäle (stable/beta), wahlweise über einen
+Spiegel im eigenen Netz, mit automatischem Rollback. Konzept: [docs/UPDATES.md](docs/UPDATES.md).
+
+Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) – jede Datei ist im signierten
+`manifest.json` mit SHA-256 aufgeführt; prüfen mit `go run ./cmd/oxygen-release verify -in manifest.json -dist .`
 
 ## Roadmap
 
 | Phase | Inhalt |
 |---|---|
 | **1** ✅ | Agent, Anmeldung (Windows-Konto, OIDC), Rollen, Fernsteuerung, Dateien, Terminal, Prozesse, Audit |
-| **2** | Windows-Dienst (SYSTEM) + Sitzungs-Helfer → Sperrbildschirm, Anmeldemaske, UAC bedienbar. Terminal/Dateien mit dem Token des angemeldeten Kontos. Dienste, Ereignisanzeige, Neustart/Herunterfahren. Zwischenablage, Chat, Hinweis an den lokalen Benutzer bei Verbindung |
-| **3** | Ton (Audio-Übertragung), Linux-Fernsteuerung (X11, später Wayland), Linux-Konten (PAM), mehrere Monitore einzeln, H.264 über WebCodecs |
-| **4** | `oxygen-server`: zentraler Server, Agents verbinden sich ausgehend (keine Portfreigaben), Geräteübersicht, Gruppen |
-| **5** | Signierte Releases, reproduzierbare Builds, MSI-Installer, externes Sicherheitsaudit |
+| **2** ✅ | Komplette RA-Verwaltung (siehe oben), signierte Updates, Desktopfreigabe, Meldungen, Dunkelmodus |
+| **2b** | Windows-Dienst (SYSTEM) + Sitzungs-Helfer → Sperrbildschirm, Anmeldemaske, UAC bedienbar; Terminal/Dateien mit dem Token des angemeldeten Kontos |
+| **3** | Ton, Linux-Fernsteuerung (X11, später Wayland), Linux-Konten (PAM), mehrere Monitore, H.264 über WebCodecs |
+| **4** | `oxygen-server`: zentraler Server, Agents verbinden sich ausgehend, Geräteübersicht, Gruppen, zentrale Update-Steuerung |
+| **5** | MSI-Installer, externes Sicherheitsaudit |
 
 ## Installation
 
-### Windows (Phase 1)
+### Windows
 
 ```powershell
 # im Ordner mit oxygen-agent-windows-amd64.exe, PowerShell als Administrator:
@@ -81,10 +94,14 @@ SKIP_E2E=1 ./build.sh   # ohne Browser-Test
 
 Der Test-Build (`go build -tags oxyfake ./cmd/oxygen-agent`) enthält einen nachgebildeten Desktop und Test-Konten aus `OXY_TEST_USERS`. Release-Builds enthalten nichts davon.
 
-Aufbau und Schnittstellen: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) · Sicherheitskonzept: [docs/SICHERHEIT.md](docs/SICHERHEIT.md)
+Aufbau und Schnittstellen: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) · Sicherheitskonzept: [docs/SICHERHEIT.md](docs/SICHERHEIT.md) · Gestaltung: [docs/GESTALTUNG.md](docs/GESTALTUNG.md)
+
+**Mitarbeit durch KI-Agenten:** Regeln und Zuständigkeiten stehen in [AGENTS.md](AGENTS.md). Das Frontend pflegt ausschließlich Claude.
 
 ### Teststand
 
 - **Go-Tests:** Sitzungen und Abläufe, Rollen, Drosselung, OIDC mit Test-Anbieter (RS256/ES256, 9 Angriffsfälle wie `alg: none`, manipulierte Signatur, falsche Audience, falscher Nonce), Web-Sicherheit (unangemeldet, CSRF, Origin, Rollen, Cookies, Header, Session Fixation, Cross-Site-WebSocket, Login-CSRF bei OIDC), Dateien (Upload-Grenzen, Download-Header, UNC-Pfade), PTY, Prozesse, SendKeys.
-- **Chrome-End-to-End:** 28 Prüfungen über die echte Oberfläche.
+- **Chrome-End-to-End:** 70 Prüfungen über die echte Oberfläche, alle Ansichten hell und dunkel.
+- **Update-System:** manipulierte Manifeste/Dateien, falscher Zertifikats-Pin, falscher Kanal, Rollback.
+- **Fuzzing** der Parser für Systemausgaben, Race-Detector für Server und Portweiterleitung.
 - **Noch nicht auf echter Hardware getestet:** die Windows-Teile (Anmeldung über `LogonUserW`, GDI-Aufnahme, `SendInput`, ConPTY, Prozess-APIs). Sie sind für amd64/arm64 kompiliert und mit `go vet` geprüft.

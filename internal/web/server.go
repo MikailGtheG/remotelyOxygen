@@ -2,21 +2,31 @@
 package web
 
 import (
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/MikailGtheG/remotelyOxygen/internal/admin"
+	"github.com/MikailGtheG/remotelyOxygen/internal/alerts"
 	"github.com/MikailGtheG/remotelyOxygen/internal/audit"
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
 	"github.com/MikailGtheG/remotelyOxygen/internal/config"
 	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
 	"github.com/MikailGtheG/remotelyOxygen/internal/files"
+	"github.com/MikailGtheG/remotelyOxygen/internal/portfwd"
 	"github.com/MikailGtheG/remotelyOxygen/internal/remote"
 	"github.com/MikailGtheG/remotelyOxygen/internal/sys"
+	"github.com/MikailGtheG/remotelyOxygen/internal/update"
 	"github.com/MikailGtheG/remotelyOxygen/internal/wsock"
 )
 
@@ -40,31 +50,98 @@ type Options struct {
 	Password PasswordLogin // nil = keine Passwort-Anmeldung
 	OIDC     *auth.OIDC    // nil = kein SSO
 	UI       fs.FS         // Inhalt von web/
+	Admin    admin.System  // nil = admin.New()
+	Updater  *update.Updater
 }
 
 type Server struct {
 	o        Options
 	sessions *auth.Store
 	lim      *auth.Limiter
+	allowMu  sync.RWMutex
 	allow    []*net.IPNet
 	remote   *remote.Remote
 	files    *files.Handler
 	sampler  *sys.Sampler
+	admin    *admin.Handler
+	pf       *portfwd.Manager
+	alerts   *alerts.Engine
+	cert     atomic.Pointer[tls.Certificate]
+	invites  *inviteStore
+	notifyMu sync.Mutex
+	notified map[string]time.Time
 }
 
 func New(o Options) *Server {
-	s := &Server{o: o, sessions: auth.NewStore(), lim: auth.NewLimiter(loginFailMax, loginFailWin)}
-	for _, a := range o.Cfg.Allow {
-		if n, err := config.ParseCIDR(a); err == nil {
-			s.allow = append(s.allow, n)
-		}
-	}
+	s := &Server{o: o, sessions: auth.NewStore(), lim: auth.NewLimiter(loginFailMax, loginFailWin),
+		invites: newInviteStore(), notified: map[string]time.Time{}}
 	if o.Desktop != nil {
 		s.remote = remote.New(o.Desktop)
 	}
+	if o.Admin == nil {
+		o.Admin = admin.New()
+		s.o.Admin = o.Admin
+	}
+	s.admin = admin.NewHandler(o.Admin, s.auditReq)
 	s.files = &files.Handler{MaxUpload: int64(max(o.Cfg.UploadMaxMB, 1)) << 20, Audit: s.auditReq}
 	s.sampler = sys.StartSampler(2*time.Second, 120)
+	s.pf = portfwd.New()
+	s.pf.Audit = func(a string, d map[string]string) { s.o.Audit.Write(a, "", "", d) }
+	s.alerts = alerts.New(s.alertProbe())
+	s.applyConfig()
+	go s.alerts.Run(make(chan struct{}))
+	go s.autoPriority()
 	return s
+}
+
+// applyConfig übernimmt Werte, die zur Laufzeit geändert werden können.
+func (s *Server) applyConfig() {
+	var allow []*net.IPNet
+	var pf []config.PortForward
+	var al *config.Alerts
+	var lo *config.Lockout
+	var upMB int
+	var us update.Settings
+	s.o.Cfg.Read(func(c *config.Config) {
+		for _, a := range c.Allow {
+			if n, err := config.ParseCIDR(a); err == nil {
+				allow = append(allow, n)
+			}
+		}
+		pf, al, lo, upMB, us = c.PortForward, c.Alerts, c.Lockout, c.UploadMaxMB, c.Update
+	})
+	s.allowMu.Lock()
+	s.allow = allow
+	s.allowMu.Unlock()
+	s.pf.Apply(pf)
+	s.alerts.Apply(al)
+	if lo != nil {
+		s.lim.SetLimits(lo.MaxFailures, time.Duration(lo.WindowMinutes)*time.Minute)
+	} else {
+		s.lim.SetLimits(loginFailMax, loginFailWin)
+	}
+	s.files.SetMaxUpload(int64(max(upMB, 1)) << 20)
+	if s.o.Updater != nil {
+		s.o.Updater.Apply(us)
+	}
+}
+
+// LoadCert lädt Zertifikat und Schlüssel (beim Start und nach einem Austausch über die Oberfläche).
+func (s *Server) LoadCert(certFile, keyFile string) error {
+	c, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return err
+	}
+	s.cert.Store(&c)
+	return nil
+}
+
+// GetCertificate für tls.Config – erlaubt den Zertifikatswechsel ohne Neustart.
+func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if c := s.cert.Load(); c != nil {
+		return c, nil
+	}
+	return nil, errors.New("kein Zertifikat geladen")
 }
 
 // Sessions gibt den Sitzungsspeicher frei (Tests).
@@ -109,18 +186,42 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; style-src-
 	"style-src-attr 'none'; img-src 'self' blob: data:; " +
 	"connect-src 'self'; font-src 'self'; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 
+func (s *Server) allowed(ipStr string) bool {
+	s.allowMu.RLock()
+	defer s.allowMu.RUnlock()
+	if len(s.allow) == 0 {
+		return true
+	}
+	ip := net.ParseIP(ipStr)
+	for _, n := range s.allow {
+		if ip != nil && n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// recoverer: Ein Fehler in einem Handler darf nie den Agenten beenden.
+func recoverer(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if v := recover(); v != nil {
+				if v == http.ErrAbortHandler {
+					panic(v)
+				}
+				log.Printf("Fehler in %s %s: %v\n%s", r.Method, r.URL.Path, v, debug.Stack())
+				http.Error(w, "interner Fehler", http.StatusInternalServerError)
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) secure(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(s.allow) > 0 {
-			ip := net.ParseIP(clientIP(r))
-			ok := false
-			for _, n := range s.allow {
-				ok = ok || (ip != nil && n.Contains(ip))
-			}
-			if !ok {
-				http.Error(w, "Zugriff verweigert", http.StatusForbidden)
-				return
-			}
+		if !s.allowed(clientIP(r)) {
+			http.Error(w, "Zugriff verweigert", http.StatusForbidden)
+			return
 		}
 		hd := w.Header()
 		hd.Set("Content-Security-Policy", csp)
@@ -150,6 +251,11 @@ func (s *Server) require(role string, h handlerFunc) http.HandlerFunc {
 			return
 		}
 		if !auth.AtLeast(sess.Role, role) {
+			http.Error(w, "keine Berechtigung", http.StatusForbidden)
+			return
+		}
+		// Gäste (Einladungslink) dürfen ausschließlich die Fernsteuerung benutzen
+		if sess.Guest && !guestPaths[r.URL.Path] {
 			http.Error(w, "keine Berechtigung", http.StatusForbidden)
 			return
 		}
@@ -212,9 +318,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/files/attr", s.require(admin, plain(s.files.AttrHandler)))
 
 	mux.HandleFunc("GET /api/term", s.require(admin, s.handleTerm))
+	for _, rt := range s.admin.Routes() {
+		mux.HandleFunc(rt.Method+" "+rt.Path, s.require(admin, plain(rt.Fn)))
+	}
+	s.manageRoutes(mux)
 	mux.HandleFunc("GET /api/remote/stream", s.require(view, s.handleStream))
 	mux.HandleFunc("GET /api/remote/input", s.require(view, s.handleInput))
 	// alles andere unter /api/ ist unbekannt (nicht an den Dateiserver weiterreichen)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	return s.secure(mux)
+	return recoverer(s.secure(mux))
 }
+
+var guestPaths = map[string]bool{"/api/me": true, "/api/remote/stream": true, "/api/remote/input": true, "/auth/logout": true, "/api/sys/info": true}

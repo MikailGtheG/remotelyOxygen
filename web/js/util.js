@@ -101,16 +101,15 @@ export function meter(pct, label) {
   return h('span', { class: 'meter' }, h('span', { class: cls }, bar), h('span', {}, label));
 }
 
-// Seitenkopf wie bei RA: Symbol, Titel, „Verbunden mit … / Angemeldet als …“
-export function pageHead(iconName, title, ...right) {
+// Seitenkopf wie bei RA: Titel, darunter „Verbunden mit … · Angemeldet als …“, rechts Aktionen.
+// Bewusst ohne Symbolkachel (siehe docs/GESTALTUNG.md).
+export function pageHead(_iconName, title, ...right) {
   const i = state.info || {};
-  const sub = h('div', { class: 'sub' },
-    h('span', {}, 'Verbunden mit: ', h('b', {}, i.hostname || location.hostname)),
-    h('span', {}, 'Angemeldet als: ', h('b', {}, state.me ? state.me.name : '')),
-    i.interactive_user ? h('span', {}, 'Interaktiver Benutzer: ', h('b', {}, i.interactive_user)) : null);
-  const head = h('div', { class: 'page-head' }, h('div', { class: 'ico' }, icon(iconName)), h('h1', {}, title), sub);
-  if (!right.length) return head;
-  return h('div', { class: 'bar' }, head, h('span', { class: 'grow' }), ...right);
+  const sub = h('p', { class: 'ph-s' },
+    h('span', {}, 'Verbunden mit ', h('b', {}, i.hostname || location.hostname)),
+    h('span', {}, 'Angemeldet als ', h('b', {}, state.me ? state.me.name : '')),
+    i.interactive_user ? h('span', {}, 'Interaktiver Benutzer ', h('b', {}, i.interactive_user)) : null);
+  return h('header', { class: 'ph' }, h('div', { class: 'ph-t' }, h('h1', {}, title), sub), right.length ? h('div', { class: 'ph-a' }, ...right) : null);
 }
 
 // Karte mit Kopfzeile und Einklapp-Pfeil (Zustand pro Karte gespeichert)
@@ -131,9 +130,6 @@ export function card(id, title, { closed = false, tools = [] } = {}) {
   return { el, body, isOpen: () => !el.classList.contains('closed') };
 }
 
-export function placeholder(text) {
-  return h('div', { class: 'placeholder' }, h('span', { class: 'badge soon' }, 'bald'), text);
-}
 
 export function fmtDuration(sec) {
   sec = Math.floor(sec);

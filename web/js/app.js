@@ -1,65 +1,105 @@
-import { api, h, state, toast, AuthError, card, pageHead, placeholder, meter, fmtBytes, fmtMB, fmtNum, fmtPct, fmtKbit, fmtSince, fmtDate } from './util.js';
+import { api, h, state, toast, AuthError, card, pageHead, meter, fmtBytes, fmtMB, fmtNum, fmtPct, fmtKbit, fmtSince, fmtDate } from './util.js';
 import { icon } from './icons.js';
 import { sparkline, areaChart, newSvg } from './charts.js';
 import { remoteView } from './remote.js';
 import { filesView } from './files.js';
 import { termView } from './term.js';
 import { procsView } from './procs.js';
+import { manageViews } from './views/manage.js';
+import { settingsViews, applyTheme } from './views/settings.js';
+import { serverViews } from './views/server.js';
+import { perfViews } from './views/perf.js';
+import { securityViews } from './views/security.js';
+import { stateTag } from './ui.js';
+
+applyTheme();
 
 const $ = (id) => document.getElementById(id);
 let cleanup = null; // Aufräumfunktion der aktuellen Ansicht (WebSockets, Timer)
 
 // ------------------------------------------------------------------ Menü (Aufbau wie RemotelyAnywhere)
 
-const soon = (...labels) => labels.map((label) => ({ label, soon: true }));
+// Aufbau und Reihenfolge wie RemotelyAnywhere 12 (Menü „ADMIN“). need: admin | remote | shells | windows
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'remote', label: 'Fernsteuerung', icon: 'remote', need: 'remote' },
   { id: 'files', label: 'Dateitransfer', icon: 'files', need: 'admin' },
-  { label: 'Desktopfreigabe', icon: 'share', soon: true },
-  { label: 'Dialog', icon: 'chat', soon: true },
+  { id: 'share', label: 'Desktopfreigabe', icon: 'share', need: 'admin' },
+  { id: 'dialog', label: 'Dialog', icon: 'chat', need: 'admin' },
   { label: 'Computerverwaltung', icon: 'manage', children: [
-    ...soon('Benutzerverwaltung', 'Ereignisanzeige', 'Dienste'),
+    { id: 'users', label: 'Benutzerverwaltung', need: 'admin' },
+    { id: 'events', label: 'Ereignisanzeige', need: 'admin' },
+    { id: 'services', label: 'Dienste', need: 'admin' },
     { id: 'procs', label: 'Prozesse', need: 'admin' },
-    ...soon('Treiber', 'Registrierungseditor'),
+    { id: 'drivers', label: 'Treiber', need: 'admin' },
+    { id: 'registry', label: 'Registrierungseditor', need: 'admin' },
     { id: 'term', label: 'Eingabeaufforderung', need: 'shells' },
-    ...soon('Neustartoptionen'),
+    { id: 'power', label: 'Neustartoptionen', need: 'admin' },
     { id: 'monitor', label: 'Host-Bildschirmüberwachung', need: 'remote' },
   ] },
-  { label: 'Computereinstellungen', icon: 'settings', children: soon('Umgebungsvariablen', 'Virtueller Speicher', 'Zeit', 'Freigegebene Ordner', 'Automatische Prioritäten') },
-  { label: 'Serverfunktionen', icon: 'server', children: soon('Portweiterleitung', 'Portweiterleitung – Status', 'Active Directory') },
-  { label: 'Geplante Tasks & Meldungen', icon: 'tasks', children: soon('Meldungen per E-Mail', 'Geplante Tasks') },
+  { label: 'Computereinstellungen', icon: 'settings', children: [
+    { id: 'env', label: 'Umgebungsvariablen', need: 'admin' },
+    { id: 'vmem', label: 'Virtueller Speicher', need: 'admin' },
+    { id: 'time', label: 'Zeit', need: 'admin' },
+    { id: 'shares', label: 'Freigegebene Ordner', need: 'admin' },
+    { id: 'autoprio', label: 'Automatische Prioritäten', need: 'admin' },
+  ] },
+  { label: 'Serverfunktionen', icon: 'server', children: [
+    { id: 'portfwd', label: 'Portweiterleitung', need: 'admin' },
+    { id: 'portfwdstatus', label: 'Portweiterleitung – Status', need: 'admin' },
+    { id: 'domain', label: 'Active Directory', need: 'admin' },
+  ] },
+  { label: 'Geplante Tasks & Meldungen', icon: 'tasks', children: [
+    { id: 'alerts', label: 'Meldungen per E-Mail', need: 'admin' },
+    { id: 'tasks', label: 'Geplante Tasks', need: 'admin' },
+  ] },
   { label: 'Leistungsinformationen', icon: 'perf', children: [
     { id: 'perf', label: 'Leistungsübersicht' },
-    ...soon('Laufwerkskapazität', 'Laufwerke & Partitionen', 'Geöffnete TCP/IP-Ports', 'Geöffnete Dateien', 'Geladene DLLs',
-      'Installierte Anwendungen', 'Motherboardstatus', 'Geladene Gerätetreiber'),
+    { id: 'capacity', label: 'Laufwerkskapazität' },
+    { id: 'partitions', label: 'Laufwerke & Partitionen' },
+    { id: 'ports', label: 'Geöffnete TCP/IP-Ports', need: 'admin' },
+    { id: 'openfiles', label: 'Geöffnete Dateien', need: 'admin' },
+    { id: 'dlls', label: 'Geladene DLLs', need: 'admin' },
+    { id: 'apps', label: 'Installierte Anwendungen', need: 'admin' },
+    { id: 'hardware', label: 'Motherboardstatus', need: 'admin' },
+    { id: 'devdrivers', label: 'Geladene Gerätetreiber', need: 'admin' },
   ] },
   { label: 'Sicherheit', icon: 'security', children: [
-    ...soon('Zugriffssteuerung', 'IP-Adressen sperren', 'IP-Filterung'),
+    { id: 'access', label: 'Zugriffssteuerung', need: 'admin' },
+    { id: 'lockout', label: 'IP-Adressen sperren', need: 'admin' },
+    { id: 'ipfilter', label: 'IP-Filterung', need: 'admin' },
     { id: 'journal', label: 'remotelyOxygen-Protokoll', need: 'admin' },
-    ...soon('Zertifikat (TLS)', 'Windows-Kennwort', 'Aktive Sitzungen'),
+    { id: 'tls', label: 'Zertifikat', need: 'admin' },
+    { id: 'password', label: 'Windows-Kennwort', need: 'windows' },
+    { id: 'sessions', label: 'Aktive Sitzungen', need: 'admin' },
   ] },
-  { label: 'Einstellungen', icon: 'prefs', children: soon('Erscheinungsbild', 'Netzwerk', 'Protokollierung', 'Fernsteuerung', 'Erweiterte Optionen') },
+  { label: 'Einstellungen', icon: 'prefs', children: [
+    { id: 'appearance', label: 'Erscheinungsbild' },
+    { id: 'network', label: 'Netzwerk', need: 'admin' },
+    { id: 'logging', label: 'Protokollierung', need: 'admin' },
+    { id: 'remotecfg', label: 'Fernsteuerung', need: 'admin' },
+    { id: 'advanced', label: 'Erweiterte Optionen', need: 'admin' },
+    { id: 'updates', label: 'Updates', need: 'admin' },
+  ] },
   { id: 'about', label: 'Über remotelyOxygen', icon: 'info' },
   { id: 'logout', label: 'Abmelden', icon: 'logout' },
 ];
 
 const views = { dashboard: dashboardView, remote: remoteView, monitor: (m, me) => remoteView(m, me, { monitor: true }), files: filesView, term: termView, procs: procsView,
-  perf: perfView, journal: journalView, about: aboutView };
+  perf: perfView, journal: journalView, about: aboutView,
+  ...manageViews, ...settingsViews, ...serverViews, ...perfViews, ...securityViews };
 
 function allowed(item) {
   const me = state.me;
+  if (me.features.guest) return item.id === 'remote' || item.id === 'logout';
   if (!item.need) return true;
   if (item.need === 'admin') return me.role === 'admin';
+  if (item.need === 'windows') return me.source === 'windows';
   const f = me.features[item.need];
   return !!f && (!Array.isArray(f) || f.length > 0);
 }
 
 function navButton(item, sub) {
-  if (item.soon) {
-    return h('span', { class: 'nav-item soon', title: item.label + ' – folgt in einer späteren Version' },
-      sub ? null : icon(item.icon), h('span', { class: 'lbl' }, item.label), h('span', { class: 'badge soon' }, 'bald'));
-  }
   if (item.id === 'logout') {
     return h('button', { class: 'nav-item', onclick: logout }, icon(item.icon), h('span', { class: 'lbl' }, item.label));
   }
@@ -71,9 +111,9 @@ function buildNav() {
   nav.replaceChildren();
   for (const item of NAV) {
     if (item.children) {
-      const kids = item.children.filter((c) => c.soon || allowed(c));
-      const allSoon = !kids.some((c) => !c.soon);
-      const head = h('button', { class: 'nav-item' + (allSoon ? ' soonish' : ''), 'aria-expanded': 'false', title: allSoon ? item.label + ' – folgt in einer späteren Version' : item.label },
+      const kids = item.children.filter((c) => allowed(c));
+      if (!kids.length) continue;
+      const head = h('button', { class: 'nav-item', 'aria-expanded': 'false', title: item.label },
         icon(item.icon), h('span', { class: 'lbl' }, item.label), icon('chevron', 'chev'));
       const group = h('div', { class: 'nav-group' }, head, h('div', { class: 'nav-sub' }, ...kids.map((c) => navButton(c, true))));
       head.addEventListener('click', () => {
@@ -165,9 +205,11 @@ async function refreshMini() {
 
 function route() {
   const name = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0];
-  let view = views[name] ? name : 'dashboard';
+  const home = state.me.features.guest ? 'remote' : 'dashboard';
+  let view = views[name] ? name : home;
   const item = NAV.flatMap((i) => (i.children ? i.children : [i])).find((i) => i.id === view);
-  if (item && !allowed(item)) view = 'dashboard';
+  if (!item || !allowed(item)) view = item ? home : view;
+  if (state.me.features.guest) view = 'remote';
   for (const a of document.querySelectorAll('#nav a[data-view]')) {
     const act = a.dataset.view === view;
     a.classList.toggle('active', act);
@@ -192,7 +234,18 @@ export function handleError(e) {
 }
 window.addEventListener('unhandledrejection', (e) => { handleError(e.reason); e.preventDefault(); });
 
+// Einladungslink: https://rechner:2000/#/einladung/<id>.<geheimnis> – einlösen, dann zur Fernsteuerung
+async function redeemInvite() {
+  const m = location.hash.match(/^#\/einladung\/([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/);
+  if (!m) return false;
+  history.replaceState(null, '', '/#/remote'); // Geheimnis sofort aus Adresse und Verlauf entfernen
+  const r = await fetch('/auth/invite', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: m[1] }) });
+  if (!r.ok) { await showLogin((await r.text()).trim()); return true; }
+  return false;
+}
+
 async function start() {
+  if (await redeemInvite()) return;
   try {
     [state.me, state.info] = await Promise.all([api('/api/me'), api('/api/sys/info')]);
   } catch (e) {
@@ -202,9 +255,12 @@ async function start() {
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
   buildNav();
-  refreshMini().catch(() => {});
   stopMini();
-  miniTimer = setInterval(() => refreshMini().catch(handleError), 4000);
+  $('app').classList.toggle('guest', !!state.me.features.guest);
+  if (!state.me.features.guest) { // Gäste sehen nur die Fernsteuerung
+    refreshMini().catch(() => {});
+    miniTimer = setInterval(() => refreshMini().catch(handleError), 4000);
+  }
   route();
 }
 
@@ -218,9 +274,21 @@ const ACTIONS = {
   'files.upload': 'Datei hochgeladen', 'files.download': 'Datei heruntergeladen', 'files.mkdir': 'Ordner angelegt',
   'files.rename': 'Umbenannt', 'files.delete': 'Gelöscht', 'term.start': 'Eingabeaufforderung geöffnet',
   'term.end': 'Eingabeaufforderung geschlossen', 'remote.start': 'Fernsteuerung gestartet', 'remote.end': 'Fernsteuerung beendet',
-  'sys.kill': 'Prozess beendet',
+  'sys.kill': 'Prozess beendet', 'files.attr': 'Attribute geändert',
+  'admin.service': 'Dienst gesteuert', 'admin.registry.set': 'Registrierungswert gesetzt', 'admin.registry.delete': 'Registrierung gelöscht',
+  'admin.registry.create': 'Registrierungsschlüssel erstellt', 'admin.user': 'Benutzerkonto geändert', 'admin.power': 'Neustartoption ausgelöst',
+  'admin.env': 'Umgebungsvariable geändert', 'admin.task': 'Geplante Aufgabe gesteuert', 'admin.message': 'Nachricht an Benutzer',
+  'admin.priority': 'Priorität geändert', 'remote.clipboard.get': 'Zwischenablage gelesen', 'remote.clipboard.set': 'Zwischenablage gesetzt',
+  'security.session.kill': 'Sitzung beendet', 'security.lockout': 'Sperrregeln geändert', 'security.unblock': 'Sperre aufgehoben',
+  'security.ipfilter': 'IP-Filter geändert', 'security.access': 'Zugriffssteuerung geändert', 'security.tls.upload': 'Zertifikat ersetzt',
+  'security.tls.regenerate': 'Zertifikat neu erzeugt', 'account.password': 'Kennwort geändert', 'account.password.fail': 'Kennwortänderung fehlgeschlagen',
+  'settings.general': 'Einstellungen geändert', 'settings.update': 'Update-Einstellungen geändert', 'settings.portfwd': 'Portweiterleitung geändert',
+  'settings.autoprio': 'Automatische Prioritäten geändert', 'settings.alerts': 'Meldungen geändert', 'settings.alerts.test': 'Testmeldung gesendet',
+  'invite.create': 'Einladung erstellt', 'invite.revoke': 'Einladung widerrufen', 'invite.fail': 'Einladung abgelehnt',
+  'update.download': 'Update heruntergeladen', 'update.install': 'Update installiert', 'update.committed': 'Update bestätigt', 'update.manual': 'Update gestartet',
+  'portfwd.connect': 'Portweiterleitung benutzt',
 };
-const okAction = (a) => !a.startsWith('login.fail') && !a.startsWith('login.blocked');
+const okAction = (a) => !/\.fail$|^login\.blocked$/.test(a);
 // Protokoll-Details lesbar auf Deutsch
 const DETAIL = {
   seconds: (v) => 'Dauer ' + fmtNum(Number(v)) + ' s',
@@ -275,9 +343,20 @@ function dashboardView(main, me) {
   left.append(sysC.el);
   every(10000, () => api('/api/sys/info').then((i) => { state.info = i; sysC.body.replaceChildren(sysInfoTable(i)); }).catch(handleError));
 
-  const evC = card('events', 'Ereignisse', { tools: [h('select', { disabled: true }, h('option', {}, 'Erste 5'))] });
-  evC.body.append(placeholder('Windows-Ereignisanzeige folgt mit dem Windows-Dienst (Phase 2).'));
-  left.append(evC.el);
+  if (admin) {
+    const evN = h('select', { title: 'Anzahl' }, ...[5, 10, 20].map((n) => h('option', { value: n }, 'Erste ' + n)));
+    const evC = card('events', 'Ereignisse', { tools: [evN] });
+    const evB = h('tbody');
+    evC.body.append(h('table', { class: 'fixed' }, h('colgroup', {}, h('col', { class: 'w-m' }), h('col', { class: 'w-l' }), h('col')),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Ebene'), h('th', {}, 'Zeitpunkt'), h('th', {}, 'Quelle / Meldung'))), evB));
+    left.append(evC.el);
+    const loadEv = () => api('/api/admin/eventlogs').then((logs) => logs.length ? api('/api/admin/events?log=' + encodeURIComponent(logs[0].k) + '&level=warning&n=' + evN.value) : [])
+      .then((ev) => evB.replaceChildren(...(ev.length ? ev.map((e) => h('tr', {}, h('td', {}, stateTag(e.level)), h('td', {}, fmtDate(e.time)),
+        h('td', { class: 'clip', title: e.message }, h('b', {}, e.source), ' · ', (e.message || '').split('\n')[0]))) : [h('tr', {}, h('td', { colspan: '3', class: 'muted' }, 'Keine Warnungen oder Fehler'))])))
+      .catch((e) => evB.replaceChildren(h('tr', {}, h('td', { colspan: '3', class: 'muted' }, e.message))));
+    evN.addEventListener('change', loadEv);
+    every(60000, loadEv);
+  }
 
   if (admin) {
     const nSel = h('select', { title: 'Anzahl' }, ...[5, 10, 20].map((n) => h('option', { value: n }, 'Erste ' + n)));
@@ -307,7 +386,7 @@ function dashboardView(main, me) {
   right.append(netC.el);
   every(4000, () => api('/api/sys/load').then((d) => {
     const ins = d.samples.map((x) => x.in * 8 / 1000), outs = d.samples.map((x) => x.out * 8 / 1000);
-    areaChart(svg, [{ values: ins, cls: 'in' }, { values: outs, cls: 'out' }], { unit: (v) => fmtNum(v, v < 10 ? 1 : 0) });
+    areaChart(svg, [{ values: ins, cls: 'in' }, { values: outs, cls: 'out' }], { unit: (v) => fmtNum(v, v > 0 && v < 10 ? 1 : 0) });
     maxIn.textContent = fmtKbit(Math.max(0, ...d.samples.map((x) => x.in)));
     maxOut.textContent = fmtKbit(Math.max(0, ...d.samples.map((x) => x.out)));
   }).catch(handleError));
@@ -322,9 +401,16 @@ function dashboardView(main, me) {
       h('td', { class: 'num' }, fmtBytes(d.total)), h('td', { class: 'num' }, fmtBytes(d.free)), h('td', {}, meter(used, fmtPct(used))));
   }))).catch(handleError));
 
-  const taskC = card('tasks', 'Geplante Tasks', { tools: [h('select', { disabled: true }, h('option', {}, 'Letzte 5'))] });
-  taskC.body.append(placeholder('Aufgabenplanung folgt mit dem Windows-Dienst (Phase 2).'));
-  right.append(taskC.el);
+  if (admin) {
+    const taskC = card('tasks', 'Geplante Tasks', { tools: [h('a', { class: 'more', href: '#/tasks' }, 'Alle anzeigen')] });
+    const tB = h('tbody');
+    taskC.body.append(h('table', { class: 'fixed' }, h('colgroup', {}, h('col'), h('col', { class: 'w-m' }), h('col', { class: 'w-l' })),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Aufgabe'), h('th', {}, 'Status'), h('th', {}, 'Nächste Ausführung'))), tB));
+    right.append(taskC.el);
+    every(120000, () => api('/api/admin/tasks').then((ts) => tB.replaceChildren(...(ts.length ? ts.slice(0, 5).map((x) => h('tr', {}, h('td', { class: 'clip' }, h('b', {}, x.name)),
+      h('td', {}, stateTag(x.state)), h('td', {}, fmtDate(x.next_run) || x.next_run || '–'))) : [h('tr', {}, h('td', { colspan: '3', class: 'muted' }, 'Keine Aufgaben'))])))
+      .catch((e) => tB.replaceChildren(h('tr', {}, h('td', { colspan: '3', class: 'muted' }, e.message)))));
+  }
 
   if (admin) {
     const accC = card('access', 'Zuletzt erfolgte Zugriffe', { closed: true });
@@ -334,9 +420,16 @@ function dashboardView(main, me) {
     every(15000, () => accC.isOpen() && api('/api/audit/recent?n=10&prefix=login.').then((l) => accB.replaceChildren(...eventRows(l, false))).catch(handleError));
     accC.el.addEventListener('toggle', (e) => e.detail && api('/api/audit/recent?n=10&prefix=login.').then((l) => accB.replaceChildren(...eventRows(l, false))));
   }
-  const hfC = card('hotfix', 'Installierte Hotfixes', { closed: true });
-  hfC.body.append(placeholder('Liste der Windows-Updates folgt mit dem Windows-Dienst (Phase 2).'));
-  right.append(hfC.el);
+  if (admin) {
+    const hfC = card('hotfix', 'Installierte Hotfixes', { closed: true });
+    const hfB = h('tbody');
+    hfC.body.append(h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Update'), h('th', {}, 'Art'), h('th', {}, 'Installiert am'))), hfB));
+    right.append(hfC.el);
+    const loadHf = () => api('/api/admin/hotfixes').then((l) => hfB.replaceChildren(...(l.length ? l.slice(0, 10).map((x) => h('tr', {}, h('td', {}, h('b', {}, x.name)), h('td', {}, x.version), h('td', {}, x.installed))) : [h('tr', {}, h('td', { colspan: '3', class: 'muted' }, 'Keine Einträge'))])))
+      .catch((e) => hfB.replaceChildren(h('tr', {}, h('td', { colspan: '3', class: 'muted' }, e.message))));
+    if (hfC.isOpen()) loadHf();
+    hfC.el.addEventListener('toggle', (e) => e.detail && loadHf());
+  }
   if (admin) {
     const joC = card('journal', 'Journal', { closed: true });
     const joB = h('tbody');
@@ -374,7 +467,7 @@ function perfView(main) {
 // ------------------------------------------------------------------ Sicherheit ▸ Zugriffsprotokoll
 
 function journalView(main) {
-  const filter = h('select', {}, ...[['', 'Alle Ereignisse'], ['login.', 'Anmeldungen'], ['files.', 'Dateien'], ['remote.', 'Fernsteuerung'], ['term.', 'Eingabeaufforderung'], ['sys.', 'Prozesse']]
+  const filter = h('select', {}, ...[['', 'Alle Ereignisse'], ['login.', 'Anmeldungen'], ['files.', 'Dateien'], ['remote.', 'Fernsteuerung'], ['term.', 'Eingabeaufforderung'], ['sys.', 'Prozesse'], ['admin.', 'Computerverwaltung'], ['security.', 'Sicherheit'], ['settings.', 'Einstellungen'], ['invite.', 'Desktopfreigabe'], ['update.', 'Updates']]
     .map(([v, l]) => h('option', { value: v }, l)));
   const tb = h('tbody');
   const c = card('journal-page', 'Protokoll', { tools: [filter] });

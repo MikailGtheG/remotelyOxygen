@@ -4,14 +4,14 @@
 #   SKIP_E2E=1 ./build.sh ohne Browser-Test
 set -eu
 cd "$(dirname "$0")"
-VERSION="${VERSION:-0.1.0-dev}"
+VERSION="${VERSION:-0.2.0-dev}"
 LDFLAGS="-s -w -X main.version=$VERSION"
 
 echo "== Format & Vet"
 test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: Dateien nicht formatiert"; exit 1; }
 for os in linux windows; do GOOS=$os go vet ./...; done
 go vet -tags oxyfake ./...
-for f in web/js/*.js; do node --check "$f"; done
+for f in web/js/*.js web/js/views/*.js; do node --check "$f"; done
 
 echo "== Tests"
 go test -count=1 ./...

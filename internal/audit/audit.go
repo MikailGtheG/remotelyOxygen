@@ -27,6 +27,7 @@ type Log struct {
 	mu   sync.Mutex
 	w    io.Writer
 	ring []Event // die letzten Ereignisse für Dashboard und Journal
+	path string
 }
 
 // Open hängt an die Datei an (0600) und lädt die letzten Einträge für die Anzeige.
@@ -55,8 +56,55 @@ func Open(path string) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	l.w = f
+	l.w, l.path = f, path
 	return l, nil
+}
+
+// Prune entfernt Einträge, die älter als days Tage sind (Einstellung „Protokollierung“).
+// Die Datei wird neu geschrieben und atomar ersetzt; Schreiben ist währenddessen gesperrt.
+func (l *Log) Prune(days int) (removed int, err error) {
+	if l == nil || l.path == "" || days <= 0 {
+		return 0, nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, err := os.ReadFile(l.path)
+	if err != nil {
+		return 0, err
+	}
+	cut := time.Now().AddDate(0, 0, -days)
+	var keep bytes.Buffer
+	for _, ln := range bytes.Split(b, []byte("\n")) {
+		if len(bytes.TrimSpace(ln)) == 0 {
+			continue
+		}
+		var e Event
+		if json.Unmarshal(ln, &e) == nil && e.Time.Before(cut) {
+			removed++
+			continue
+		}
+		keep.Write(ln)
+		keep.WriteByte('\n')
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	tmp := l.path + ".tmp"
+	if err := os.WriteFile(tmp, keep.Bytes(), 0o600); err != nil {
+		return 0, err
+	}
+	if c, ok := l.w.(io.Closer); ok {
+		c.Close()
+	}
+	if err := os.Rename(tmp, l.path); err != nil {
+		return 0, err
+	}
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return removed, err
+	}
+	l.w = f
+	return removed, nil
 }
 
 func (l *Log) push(e Event) {

@@ -46,6 +46,7 @@ def main():
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "401" not in m.text else None)
+            page.on("response", lambda r: print("HTTP", r.status, r.url) if r.status >= 400 and r.status != 401 else None)
 
             def login(user, pw):
                 page.wait_for_selector("#login-user", state="visible")
@@ -72,7 +73,8 @@ def main():
             check(page.text_content("#login-error") == "Benutzername oder Kennwort ist falsch.", "falsches Passwort wird abgelehnt")
             login("gast", "gast123")
             page.wait_for_selector("#app:not(.hidden)")
-            check(visible_nav() == ["Dashboard", "Fernsteuerung", "Host-Bildschirmüberwachung", "Leistungsübersicht", "Über remotelyOxygen"],
+            check(visible_nav() == ["Dashboard", "Fernsteuerung", "Host-Bildschirmüberwachung", "Leistungsübersicht", "Laufwerkskapazität",
+                                    "Laufwerke & Partitionen", "Windows-Kennwort", "Erscheinungsbild", "Über remotelyOxygen"],
                   f"Gast sieht nur Ansicht-Funktionen: {visible_nav()}")
             check(page.locator(".card h2", has_text="Prozesse").count() == 0, "Gast: kein Prozess-Kasten im Dashboard")
             page.goto(URL + "/#/remote")
@@ -86,10 +88,12 @@ def main():
             # ---------------- Admin
             login("admin", "geheim123")
             page.wait_for_selector("#app:not(.hidden)")
-            check(visible_nav() == ["Dashboard", "Fernsteuerung", "Dateitransfer", "Prozesse", "Eingabeaufforderung", "Host-Bildschirmüberwachung",
-                                    "Leistungsübersicht", "remotelyOxygen-Protokoll", "Über remotelyOxygen"], f"Admin sieht alles: {visible_nav()}")
-            soon_items = page.locator("#nav .nav-item.soon").count()
-            check(soon_items >= 30, f"komplette RA-Menüstruktur sichtbar ({soon_items} geplante Einträge)")
+            nav = visible_nav()
+            for want in ["Dateitransfer", "Dienste", "Registrierungseditor", "Ereignisanzeige", "Portweiterleitung", "Zertifikat",
+                         "Aktive Sitzungen", "Updates", "Geladene Gerätetreiber", "Meldungen per E-Mail"]:
+                check(want in nav, f"Admin-Menü enthält {want}")
+            check(len(nav) >= 45, f"komplette RA-Menüstruktur ({len(nav)} Einträge)")
+            check(page.locator("#nav .nav-item.soon").count() == 0, "keine Platzhalter mehr im Menü")
             page.goto(URL + "/#/dashboard")
             page.wait_for_selector("table.kv")
             heads = [x.inner_text() for x in page.query_selector_all(".card-h h2")]
@@ -242,7 +246,7 @@ def main():
             p2.fill("#login-user", "admin"); p2.fill("#login-pass", "geheim123"); p2.click("#login-form button[type=submit]")
             p2.wait_for_selector("#app:not(.hidden)")
             p2.goto(URL + "/#/files")
-            p2.wait_for_selector(".pn-hint:has-text('brave://flags')")
+            p2.wait_for_selector(".pn-hint:has-text('keinen direkten Zugriff')")
             p2.fill(f"{R} .pn-path", work); p2.press(f"{R} .pn-path", "Enter")
             p2.wait_for_selector(f"{R} tr:has(.nm-t:text-is('gross.bin'))")
             up = os.path.join(tempfile.mkdtemp(), "aus-ablage.txt")
@@ -264,7 +268,7 @@ def main():
 
             # ---------------- Terminal
             page.goto(URL + "/#/term")
-            page.wait_for_selector(".page-head >> text=verbunden")
+            page.wait_for_selector(".ph >> text=verbunden")
             page.click(".xterm")
             page.keyboard.type("echo OXY$((6*7)) && stty size\n")
             t = time.time()
@@ -276,9 +280,52 @@ def main():
 
             # ---------------- Prozesse
             page.goto(URL + "/#/procs")
-            page.fill("input[placeholder='Name oder PID filtern…']", "oxy-test")
+            page.fill("input.tc-f", "oxy-test")
             time.sleep(1.2)
             check(page.locator("tbody tr", has_text="oxy-test").count() >= 1, "Prozessliste mit Filter")
+            wait_js("[...document.querySelectorAll('img.pi')].some(i => i.complete && i.naturalWidth === 16)")
+            check(True, "Prozess-Icons wie RA geladen")
+
+            # ---------------- Verwaltung: Dienste, Registrierung
+            page.goto(URL + "/#/services")
+            page.wait_for_selector("tbody tr:has-text('Druckwarteschlange')")
+            page.click("tbody tr:has-text('Fax')")
+            page.click("button:has-text('Starten')")
+            page.wait_for_selector("#toast.err:not(.hidden)")
+            check("deaktiviert" in page.text_content("#toast"), "deaktivierter Dienst startet nicht, Fehler wird angezeigt")
+            errors[:] = [e for e in errors if "status of 400" not in e]  # dieser 400 ist gewollt
+            page.click("tbody tr:has-text('Windows Update')")
+            page.click("button:has-text('Starten')")
+            page.wait_for_selector("tbody tr:has-text('Windows Update') >> text=Wird ausgeführt")
+            check(True, "Dienst starten")
+            page.goto(URL + "/#/registry")
+            page.dblclick(".reg-keys >> text=HKLM")
+            wait_js("document.querySelector('.reg-path').value.startsWith('HKLM')")
+            check(True, "Registrierung: Schlüssel öffnen")
+
+            # ---------------- alle Ansichten ohne Fehler, hell und dunkel
+            page.evaluate("""() => { window.__terr = []; new MutationObserver(() => { const t = document.getElementById('toast');
+                if (t.classList.contains('err') && !t.classList.contains('hidden')) window.__terr.push(t.textContent); })
+                .observe(document.getElementById('toast'), { attributes: true, childList: true, characterData: true, subtree: true }); }""")
+            terr = []
+            views = page.evaluate("() => [...document.querySelectorAll('#nav a[data-view]')].map(a => a.dataset.view)")
+            for theme in ["light", "dark"]:
+                page.evaluate(f"() => {{ localStorage.setItem('oxygen.theme', '{theme}'); }}")
+                page.reload()
+                page.wait_for_selector("#app:not(.hidden)")
+                page.evaluate("""() => { window.__terr = []; new MutationObserver(() => { const t = document.getElementById('toast');
+                    if (t.classList.contains('err') && !t.classList.contains('hidden')) window.__terr.push(t.textContent); })
+                    .observe(document.getElementById('toast'), { attributes: true, childList: true, characterData: true, subtree: true }); }""")
+                for v in views:
+                    if v in ("remote", "monitor", "term"):
+                        continue
+                    page.goto(URL + "/#/" + v)
+                    page.wait_for_selector("#main h1")
+                    time.sleep(0.15)
+                check(page.evaluate("() => document.documentElement.dataset.theme") == theme, f"Erscheinungsbild {theme}")
+                terr += page.evaluate("() => window.__terr")
+            check(not terr, f"alle {len(views)} Ansichten hell und dunkel ohne Fehlermeldung {terr[:3]}")
+            page.evaluate("() => localStorage.removeItem('oxygen.theme')")
 
             # ---------------- Fernsteuerung (Test-Desktop zeichnet den Mauszeiger ins Bild)
             page.goto(URL + "/#/remote")

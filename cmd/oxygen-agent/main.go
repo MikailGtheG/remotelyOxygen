@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	remotelyoxygen "github.com/MikailGtheG/remotelyOxygen"
@@ -19,13 +22,27 @@ import (
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
 	"github.com/MikailGtheG/remotelyOxygen/internal/config"
 	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
+	"github.com/MikailGtheG/remotelyOxygen/internal/update"
 	"github.com/MikailGtheG/remotelyOxygen/internal/web"
 )
 
 // version wird beim Release-Build per -ldflags "-X main.version=…" gesetzt.
-var version = "0.1.0-dev"
+var version = "0.2.0-dev"
 
 func main() {
+	// Neustart-Hilfe nach einem Update (Windows): läuft getrennt vom alten Prozess, bevor irgendetwas anderes passiert.
+	if len(os.Args) > 2 && os.Args[1] == "-update-restart" {
+		pid, _ := strconv.Atoi(os.Args[2])
+		task, rest := "remotelyOxygen", os.Args[3:]
+		if len(rest) >= 2 && rest[0] == "-update-task" {
+			task, rest = rest[1], rest[2:]
+		}
+		if len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
+		update.RestartHelper(pid, task, rest)
+		return
+	}
 	dataDir := flag.String("data", config.DefaultDir(), "Verzeichnis für Konfiguration, Zertifikat und Logs")
 	listen := flag.String("listen", "", "Adresse, z. B. :2000 (überschreibt config.json)")
 	initOnly := flag.Bool("init", false, "Konfiguration und Zertifikat anlegen, Fingerabdruck ausgeben, beenden")
@@ -35,6 +52,8 @@ func main() {
 		fmt.Println("oxygen-agent", version)
 		return
 	}
+	// Nach einem Update: Startversuche zählen, bei wiederholtem Scheitern alte Version zurückholen
+	update.Boot(*dataDir, version, "")
 
 	cfg, err := config.Load(*dataDir)
 	if err != nil {
@@ -60,7 +79,29 @@ func main() {
 		log.Fatalf("Audit-Log: %v", err)
 	}
 
-	opts := web.Options{Cfg: cfg, Version: version, Audit: al}
+	if cfg.AuditKeepDays > 0 {
+		go func() {
+			for {
+				if n, err := al.Prune(cfg.AuditKeepDays); err == nil && n > 0 {
+					log.Printf("Audit-Log: %d alte Einträge entfernt", n)
+				}
+				time.Sleep(24 * time.Hour)
+			}
+		}()
+	}
+	upd, err := update.New(cfg.Dir, version, cfg.Update)
+	if err != nil {
+		log.Printf("Updates deaktiviert: %v", err)
+	} else {
+		upd.Audit = func(a string, d map[string]string) { al.Write(a, "", "", d) }
+		if strings.HasSuffix(version, "-dev") {
+			log.Printf("Entwicklungsversion: automatische Updates aus")
+		} else {
+			go upd.Run(context.Background())
+		}
+	}
+
+	opts := web.Options{Cfg: cfg, Version: version, Audit: al, Updater: upd}
 	if d, err := desktop.New(); err == nil {
 		opts.Desktop = d
 	} else {
@@ -82,14 +123,21 @@ func main() {
 	}
 	opts.UI = ui
 
+	ws := web.New(opts)
+	if err := ws.LoadCert(certFile, keyFile); err != nil {
+		log.Fatalf("Zertifikat: %v", err)
+	}
 	srv := &http.Server{
-		Handler:           web.New(opts).Handler(),
+		Handler:           ws.Handler(),
+		ReadTimeout:       0, // Uploads und Datenströme dürfen lange dauern; Kopfzeilen sind begrenzt
+		WriteTimeout:      0,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          log.New(io.Discard, "", 0), // TLS-Handshake-Rauschen (selbstsigniert) nicht loggen
 		TLSConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
+			MinVersion:     tls.VersionTLS12,
+			GetCertificate: ws.GetCertificate, // Zertifikatswechsel über die Oberfläche ohne Neustart
 			// TLS 1.2 nur mit ECDHE und AEAD; TLS 1.3 nutzt ohnehin nur AEAD-Suites.
 			CipherSuites: []uint16{
 				tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
@@ -103,5 +151,5 @@ func main() {
 		log.Fatalf("Port %s: %v", cfg.Listen, err)
 	}
 	log.Printf("remotelyOxygen %s auf https://%s – Zertifikat SHA-256 %s", version, cfg.Listen, fp)
-	log.Fatal(srv.ServeTLS(ln, certFile, keyFile))
+	log.Fatal(srv.ServeTLS(ln, "", ""))
 }

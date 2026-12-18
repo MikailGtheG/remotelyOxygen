@@ -2,3 +2,7 @@ dist/
 oxygen-data/
 test/*.png
 __pycache__/
+*.key
+*.pem
+config.json
+!docs/config.beispiel.json

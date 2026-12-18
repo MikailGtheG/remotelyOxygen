@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -183,7 +184,13 @@ type AuditFunc func(r *http.Request, action string, detail map[string]string)
 type Handler struct {
 	MaxUpload int64
 	Audit     AuditFunc
+	mu        sync.RWMutex
 }
+
+// SetMaxUpload ändert die Obergrenze zur Laufzeit.
+func (h *Handler) SetMaxUpload(n int64) { h.mu.Lock(); h.MaxUpload = n; h.mu.Unlock() }
+
+func (h *Handler) maxUpload() int64 { h.mu.RLock(); defer h.mu.RUnlock(); return h.MaxUpload }
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -505,7 +512,7 @@ func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
 		mode = fi.Mode().Perm()
 	}
 	_ = tmp.Chmod(mode)
-	body := http.MaxBytesReader(w, r.Body, h.MaxUpload)
+	body := http.MaxBytesReader(w, r.Body, h.maxUpload())
 	n, err := io.Copy(tmp, body)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
@@ -555,7 +562,7 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request, dst, off string
 		fail(w, err)
 		return
 	}
-	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, h.MaxUpload))
+	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, h.maxUpload()))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

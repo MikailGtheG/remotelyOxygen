@@ -1,4 +1,5 @@
-import { h, wsUrl, toast, state } from './util.js';
+import { h, wsUrl, toast, state, api } from './util.js';
+import { handleError } from './app.js';
 import { icon } from './icons.js';
 
 const QUALITY = { hoch: [100, 80], mittel: [100, 60], niedrig: [75, 50], minimal: [50, 40] };
@@ -16,7 +17,8 @@ const tbtn = (name, title, onclick, label) => h('button', { class: 'rbtn', title
 
 export function remoteView(main, me, { monitor = false } = {}) {
   const cfg = loadCfg();
-  const admin = me.role === 'admin' && !monitor;
+  // Eingabe erlaubt: Admins und eingeladene Gäste mit Bedienrecht (nie bei der Überwachung)
+  const admin = (me.role === 'admin' || !!(me.features.guest && me.features.control)) && !monitor;
   const host = (state.info && state.info.hostname) || location.hostname;
   let screens = me.features.screens || { w: 0, h: 0 };
   let ws = null, alive = true, wsOk = false, secure = false;
@@ -74,6 +76,39 @@ export function remoteView(main, me, { monitor = false } = {}) {
       h('label', {}, 'Verbinden-Dialog automatisch schließen', ac),
     ];
   }, 'Optionen');
+  // Zwischenablage (nur mit Bedienrechten): Text zwischen diesem Gerät und dem Rechner austauschen
+  const clipMenu = menuBtn('clipboard', 'Zwischenablage', () => [
+    h('button', { class: 'mi', onclick: async () => {
+      closeMenus();
+      try {
+        const r = await api('/api/remote/clipboard');
+        try { await navigator.clipboard.writeText(r.text); toast('Zwischenablage des Rechners übernommen (' + r.text.length + ' Zeichen)'); }
+        catch (_) { clipDialog('Zwischenablage des Rechners', r.text, null); }
+      } catch (e) { handleError(e); }
+    } }, 'Vom Rechner in diese Zwischenablage'),
+    h('button', { class: 'mi', onclick: async () => {
+      closeMenus();
+      let text = null;
+      try { text = await navigator.clipboard.readText(); } catch (_) { /* Browser erlaubt kein Lesen: Feld zum Einfügen */ }
+      if (text === null) { clipDialog('Text an den Rechner senden', '', sendClip); return; }
+      sendClip(text);
+    } }, 'Aus dieser Zwischenablage zum Rechner'),
+  ]);
+  async function sendClip(text) {
+    try { await api('/api/remote/clipboard', { method: 'POST', json: { text } }); toast('Text liegt in der Zwischenablage des Rechners (Strg+V)'); img.focus(); }
+    catch (e) { handleError(e); }
+  }
+  function clipDialog(title, value, onSend) {
+    const ta = h('textarea', { rows: '8', spellcheck: 'false' });
+    ta.value = value;
+    const d = h('dialog', { class: 'wide' }, h('h3', {}, title), h('p', { class: 'muted' }, onSend ? 'Text hier einfügen (Strg+V):' : 'Text markieren und kopieren (Strg+C):'), ta,
+      h('div', { class: 'bar' }, h('button', { onclick: () => { d.close(); d.remove(); } }, 'Schließen'),
+        onSend ? h('button', { class: 'primary', onclick: () => { onSend(ta.value); d.close(); d.remove(); } }, 'Senden') : null));
+    document.body.append(d);
+    d.showModal();
+    ta.focus();
+    ta.select();
+  }
   const fullBtn = tbtn('full', 'Vollbild', () => {
     if (document.fullscreenElement) document.exitFullscreen();
     else root.requestFullscreen().then(() => { if (admin && navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {}); }).catch(() => {});
@@ -84,7 +119,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const bar = h('div', { class: 'rbar' },
     h('span', { class: 'host' }, dot, host, admin ? null : h('span', { class: 'badge' }, monitor ? 'Überwachung – nur ansehen' : 'nur ansehen')),
     h('span', { class: 'grow' }),
-    lensBtn, lensLvl, fitBtn, h('span', { class: 'sepv' }), cadBtn, keysMenu, h('span', { class: 'sepv' }), optMenu, fullBtn, closeBtn);
+    lensBtn, lensLvl, fitBtn, h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor ? clipMenu : null, h('span', { class: 'sepv' }), optMenu, fullBtn, closeBtn);
   const root = h('div', { class: 'remote' }, bar, secureBar, stage);
   main.append(root);
   document.addEventListener('click', closeMenus);

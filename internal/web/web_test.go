@@ -90,7 +90,8 @@ type client struct {
 
 func (e *env) client() *client {
 	jar, _ := cookiejar.New(nil)
-	c := e.ts.Client()
+	hc := *e.ts.Client() // eigene Kopie: jeder Testclient braucht seine eigene Cookie-Dose
+	c := &hc
 	c.Jar = jar
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &client{e: e, c: c}

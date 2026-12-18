@@ -1,4 +1,4 @@
-// Lokale Seite. Mit File System Access (Edge, Chrome; in Brave per Flag) echte Ordner dieses Computers,
+// Lokale Seite. Mit File System Access (Chromium-Browser) echte Ordner dieses Computers,
 // die der Benutzer einmal freigibt. Sonst eine Ablage: Dateien/Ordner auswählen oder hineinziehen,
 // Downloads landen im Download-Ordner des Browsers.
 import { kvGet, kvSet } from './store.js';

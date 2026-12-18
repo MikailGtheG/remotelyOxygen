@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.2.0",
+  "channel": "stable",
+  "published": "2026-12-18T09:29:51Z",
+  "rollout": 100,
+  "notes": "remotelyOxygen 0.2.0 – komplette RemotelyAnywhere-Verwaltung und signierte Updates\n\nNeu\n- Vollständige RA-Menüstruktur ohne Platzhalter: Benutzer, Ereignisanzeige, Dienste, Treiber, Registrierungseditor, Neustartoptionen, Umgebungsvariablen, virtueller Speicher, Zeit, freigegebene Ordner, automatische Prioritäten, Portweiterleitung, Active Directory, Aufgabenplanung, Meldungen per E-Mail, Leistungsinformationen (Ports, geöffnete Dateien, DLLs, Anwendungen, Hardware, Gerätetreiber), Sicherheit (IP-Sperren, IP-Filter, Zertifikat, Kennwort, aktive Sitzungen), Einstellungen.\n- Prozessliste mit Programmsymbolen wie bei RA, Prioritäten, geladene Module.\n- Desktopfreigabe per Einladungslink für Gäste, Dialog mit dem lokalen Benutzer, Zwischenablage.\n- Signierte Selbst-Updates: Kanäle, gestaffelter Rollout, Wartungsfenster, LAN-Spiegel, automatischer Rollback.\n- Dunkelmodus; Oberfläche ohne typische KI-Gestaltungsmerkmale (siehe docs/GESTALTUNG.md).\n- Läuft in allen aktuellen Browsern; ohne File System Access arbeitet der Dateitransfer mit einer Ablage.\n\nSicherheit\n- Selbstaussperrung durch IP-Filter oder Zugriffsregeln wird verhindert, Login-Sperre einstellbar.\n- PowerShell nur mit festen Skripten, Werte ausschließlich über Umgebungsvariablen.\n- Parser fuzz-getestet, Race-Detector, Panik-Schutz je Anfrage.\n\nHinweis: Die Windows-Teile sind für amd64 und arm64 kompiliert und statisch geprüft, aber noch nicht auf echter Hardware getestet.\n\nPrüfen: Alle Dateien stehen mit SHA-256 im signierten manifest.json.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "dc338c47e5ceb8233045aa50ea2f495013ba4f680db9c2cec4579495569cb592",
+      "size": 9060500
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "d9256e6ef359b123b37507711031082692f11e8ede5a8ea798f822067a61ff97",
+      "size": 8585364
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "3f04e42385f055ff206c15d1ac4b79a11b725511aa263152f2a67653ab1aa79e",
+      "size": 9509888
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "1b8a7c4e0efada828f13031c6a68e6f430e1bdc2efdc3ce363d7ecfc678b7147",
+      "size": 8849920
+    }
+  }
+}

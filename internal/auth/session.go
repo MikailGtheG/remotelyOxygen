@@ -3,6 +3,7 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
@@ -27,6 +28,62 @@ type Session struct {
 	CSRF     string
 	Created  time.Time
 	lastSeen time.Time
+	IP       string
+	Agent    string   // Browser (gekürzt), für „Aktive Sitzungen“
+	Groups   []string // SIDs bzw. OIDC-Gruppen der Anmeldung (Schutz vor Selbstaussperrung)
+	// Gast über Einladungslink (Desktopfreigabe): nur Fernsteuerung, optional mit Eingabe.
+	Guest        bool
+	GuestControl bool
+	GuestUntil   time.Time
+}
+
+// Info: Sicht auf eine Sitzung für die Oberfläche (ohne Geheimnisse).
+type Info struct {
+	Key      string    `json:"key"` // nicht die Sitzungs-ID, sondern ein daraus abgeleiteter Schlüssel
+	Name     string    `json:"name"`
+	Source   string    `json:"source"`
+	Role     string    `json:"role"`
+	IP       string    `json:"ip"`
+	Agent    string    `json:"agent"`
+	Created  time.Time `json:"created"`
+	LastSeen time.Time `json:"last_seen"`
+	Guest    bool      `json:"guest,omitempty"`
+}
+
+// PublicKey leitet aus der Sitzungs-ID einen Schlüssel ab, der die Sitzung benennt, aber nicht übernimmt.
+func PublicKey(id string) string {
+	sum := sha256.Sum256([]byte("oxy-session|" + id))
+	return base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
+// List: alle gültigen Sitzungen.
+func (s *Store) List() []Info {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Info{}
+	for k, v := range s.m {
+		if s.expired(v, now) || (v.Guest && now.After(v.GuestUntil)) {
+			delete(s.m, k)
+			continue
+		}
+		out = append(out, Info{Key: PublicKey(v.ID), Name: v.Name, Source: v.Source, Role: v.Role, IP: v.IP, Agent: v.Agent,
+			Created: v.Created, LastSeen: v.lastSeen, Guest: v.Guest})
+	}
+	return out
+}
+
+// Kill beendet die Sitzung mit diesem öffentlichen Schlüssel.
+func (s *Store) Kill(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.m {
+		if PublicKey(v.ID) == key {
+			delete(s.m, k)
+			return true
+		}
+	}
+	return false
 }
 
 type Store struct {
@@ -49,9 +106,12 @@ func Token(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func (s *Store) Create(id Identity) *Session {
+func (s *Store) Create(id Identity, opts ...func(*Session)) *Session {
 	now := s.now()
 	sess := &Session{Identity: id, ID: Token(32), CSRF: Token(32), Created: now, lastSeen: now}
+	for _, o := range opts {
+		o(sess)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, v := range s.m {
@@ -79,7 +139,7 @@ func (s *Store) Get(id string) *Session {
 	if v == nil {
 		return nil
 	}
-	if s.expired(v, now) {
+	if s.expired(v, now) || (v.Guest && now.After(v.GuestUntil)) {
 		delete(s.m, id)
 		return nil
 	}
@@ -237,4 +297,53 @@ func (l *Limiter) Fail(keys ...string) {
 	for _, k := range keys {
 		l.fails[k] = append(l.recent(k, now), now)
 	}
+}
+
+// Block: ein gesperrter Schlüssel (IP oder Benutzername) für „IP-Adressen sperren“.
+type Block struct {
+	Key   string    `json:"key"`
+	Fails int       `json:"fails"`
+	Until time.Time `json:"until"`
+}
+
+// Blocks listet alle Schlüssel mit Fehlversuchen.
+func (l *Limiter) Blocks() []Block {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	out := []Block{}
+	for k := range l.fails {
+		r := l.recent(k, now)
+		if len(r) == 0 {
+			continue
+		}
+		out = append(out, Block{Key: k, Fails: len(r), Until: r[0].Add(l.Window)})
+	}
+	return out
+}
+
+// Unblock löscht die Fehlversuche eines Schlüssels.
+func (l *Limiter) Unblock(key string) {
+	l.mu.Lock()
+	delete(l.fails, key)
+	l.mu.Unlock()
+}
+
+// SetLimits ändert Grenze und Zeitfenster zur Laufzeit.
+func (l *Limiter) SetLimits(max int, window time.Duration) {
+	l.mu.Lock()
+	if max > 0 {
+		l.Max = max
+	}
+	if window > 0 {
+		l.Window = window
+	}
+	l.mu.Unlock()
+}
+
+// Limits liefert die aktuellen Werte.
+func (l *Limiter) Limits() (int, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Max, l.Window
 }

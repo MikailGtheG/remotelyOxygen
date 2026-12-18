@@ -25,12 +25,47 @@ func (s *Server) handleMethods(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, m)
 }
 
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id auth.Identity) {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, id auth.Identity, opts ...func(*auth.Session)) {
 	if old := s.sessions.FromRequest(r); old != nil { // Sitzungs-Fixierung verhindern
 		s.sessions.Delete(old.ID)
 	}
-	auth.SetCookie(w, s.sessions.Create(id))
-	s.o.Audit.Write("login.ok", id.Name, clientIP(r), map[string]string{"source": id.Source, "role": id.Role})
+	ip, agent := clientIP(r), shortAgent(r.UserAgent())
+	opts = append(opts, func(x *auth.Session) { x.IP, x.Agent = ip, agent })
+	auth.SetCookie(w, s.sessions.Create(id, opts...))
+	s.o.Audit.Write("login.ok", id.Name, ip, map[string]string{"source": id.Source, "role": id.Role})
+}
+
+// shortAgent: Browser und System aus dem User-Agent, z. B. „Edge · Windows“.
+func shortAgent(ua string) string {
+	b, o := "Browser", ""
+	switch {
+	case strings.Contains(ua, "Edg/"):
+		b = "Edge"
+	case strings.Contains(ua, "OPR/"):
+		b = "Opera"
+	case strings.Contains(ua, "Firefox/"):
+		b = "Firefox"
+	case strings.Contains(ua, "Chrome/"):
+		b = "Chromium"
+	case strings.Contains(ua, "Safari/"):
+		b = "Safari"
+	}
+	switch {
+	case strings.Contains(ua, "Windows"):
+		o = "Windows"
+	case strings.Contains(ua, "Android"):
+		o = "Android"
+	case strings.Contains(ua, "iPhone"), strings.Contains(ua, "iPad"):
+		o = "iOS"
+	case strings.Contains(ua, "Mac OS"):
+		o = "macOS"
+	case strings.Contains(ua, "Linux"):
+		o = "Linux"
+	}
+	if o == "" {
+		return b
+	}
+	return b + " · " + o
 }
 
 // handleLogin: POST {"user": "...", "password": "..."} – Windows-Konto.
@@ -61,7 +96,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	name, sids, err := s.o.Password(req.User, req.Password)
 	role := ""
 	if err == nil {
-		role = auth.RoleForSIDs(s.o.Cfg.Access, sids)
+		s.o.Cfg.Read(func(c *config.Config) { role = auth.RoleForSIDs(c.Access, sids) })
 	}
 	if err != nil || role == "" {
 		// Ohne Rolle gilt das wie ein Fehlversuch – von außen nicht unterscheidbar.
@@ -75,7 +110,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Anmeldung fehlgeschlagen", http.StatusUnauthorized)
 		return
 	}
-	s.startSession(w, r, auth.Identity{Name: name, Source: "windows", Role: role})
+	s.startSession(w, r, auth.Identity{Name: name, Source: "windows", Role: role}, func(x *auth.Session) { x.Groups = sids })
 	writeJSON(w, map[string]string{"ok": "1"})
 }
 
@@ -118,13 +153,14 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?fehler=sso", http.StatusSeeOther)
 		return
 	}
-	role := auth.RoleForGroups(s.o.Cfg.Access, cl.Groups)
+	role := ""
+	s.o.Cfg.Read(func(c *config.Config) { role = auth.RoleForGroups(c.Access, cl.Groups) })
 	if role == "" {
 		s.o.Audit.Write("login.fail", cl.Name, ip, map[string]string{"source": "oidc", "reason": "no-role"})
 		http.Redirect(w, r, "/?fehler=rolle", http.StatusSeeOther)
 		return
 	}
-	s.startSession(w, r, auth.Identity{Name: cl.Name, Source: "oidc", Role: role})
+	s.startSession(w, r, auth.Identity{Name: cl.Name, Source: "oidc", Role: role}, func(x *auth.Session) { x.Groups = cl.Groups })
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -137,6 +173,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess *auth
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	feat := map[string]any{"remote": s.remote != nil}
+	if sess.Guest {
+		feat["guest"] = true
+		feat["control"] = sess.GuestControl
+	}
 	if sess.Role == config.RoleAdmin {
 		feat["files"] = true
 		feat["procs"] = true
@@ -172,12 +212,32 @@ func (s *Server) handleTerm(w http.ResponseWriter, r *http.Request, sess *auth.S
 		"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
 
-func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	if s.remote == nil || r.Method != http.MethodGet {
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
+	s.notifyRemote(sess)
 	s.remote.Stream(w, r)
+}
+
+// notifyRemote: Hinweis auf dem Bildschirm des Rechners (Einstellung „Benutzer benachrichtigen“),
+// je Sitzung höchstens alle 10 Minuten.
+func (s *Server) notifyRemote(sess *auth.Session) {
+	on := false
+	s.o.Cfg.Read(func(c *config.Config) { on = c.Remote != nil && c.Remote.NotifyUser })
+	if !on || s.admin == nil {
+		return
+	}
+	s.notifyMu.Lock()
+	last := s.notified[sess.ID]
+	if time.Since(last) < 10*time.Minute {
+		s.notifyMu.Unlock()
+		return
+	}
+	s.notified[sess.ID] = time.Now()
+	s.notifyMu.Unlock()
+	_ = s.admin.Sys.Message("remotelyOxygen", sess.Name+" ist per Fernsteuerung mit diesem Rechner verbunden.")
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
@@ -191,7 +251,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	}
 	defer ws.Close()
 	// Host-Bildschirmüberwachung: auch Admins können bewusst nur zusehen (?view=1)
-	viewOnly := sess.Role != config.RoleAdmin || r.URL.Query().Get("view") == "1"
+	viewOnly := (sess.Role != config.RoleAdmin && !(sess.Guest && sess.GuestControl)) || r.URL.Query().Get("view") == "1"
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()

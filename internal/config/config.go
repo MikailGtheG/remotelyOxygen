@@ -17,9 +17,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/update"
 )
 
 // Rollen. "view" darf Bildschirm und Systeminfo sehen, "admin" alles.
@@ -55,8 +59,103 @@ type Config struct {
 	Allow       []string     `json:"allow,omitempty"`        // IP-Allowlist (CIDR), leer = alle
 	UploadMaxMB int          `json:"upload_max_mb,omitempty"`
 
+	Update        update.Settings `json:"update"`
+	Lockout       *Lockout        `json:"lockout,omitempty"`
+	Remote        *Remote         `json:"remote,omitempty"`
+	PortForward   []PortForward   `json:"port_forward,omitempty"`
+	AutoPriority  []AutoPriority  `json:"auto_priority,omitempty"`
+	Alerts        *Alerts         `json:"alerts,omitempty"`
+	AuditKeepDays int             `json:"audit_keep_days,omitempty"` // 0 = unbegrenzt
+
 	Dir  string `json:"-"`
 	path string
+	mu   sync.RWMutex
+}
+
+// Lockout: Sperre nach Fehlversuchen (je IP und je Benutzername).
+type Lockout struct {
+	MaxFailures   int `json:"max_failures"`
+	WindowMinutes int `json:"window_minutes"`
+}
+
+// Remote: Einstellungen der Fernsteuerung.
+type Remote struct {
+	NotifyUser bool `json:"notify_user"` // Hinweis auf dem Bildschirm des Rechners, wenn jemand verbindet
+}
+
+// PortForward: Portweiterleitung wie bei RA – Verbindungen auf Listen werden zu Target weitergereicht.
+// Allow ist Pflicht (wer darf den Port benutzen); ohne Eintrag bleibt die Regel aus.
+type PortForward struct {
+	Name    string   `json:"name"`
+	Listen  string   `json:"listen"` // z. B. 0.0.0.0:13389
+	Target  string   `json:"target"` // z. B. 10.0.0.5:3389
+	Allow   []string `json:"allow"`
+	Enabled bool     `json:"enabled"`
+}
+
+// AutoPriority: Prozesse mit diesem Namen bekommen automatisch diese Priorität (RA „Automatische Prioritäten“).
+type AutoPriority struct {
+	Name     string `json:"name"`
+	Priority string `json:"priority"` // idle, below, normal, above, high
+}
+
+// Alerts: Meldungen per E-Mail.
+type Alerts struct {
+	Enabled  bool        `json:"enabled"`
+	SMTPHost string      `json:"smtp_host"`
+	SMTPPort int         `json:"smtp_port"` // 587 (STARTTLS) oder 465 (TLS)
+	Username string      `json:"username,omitempty"`
+	Password string      `json:"password,omitempty"`
+	From     string      `json:"from"`
+	To       []string    `json:"to"`
+	Rules    []AlertRule `json:"rules"`
+}
+
+type AlertRule struct {
+	Kind      string  `json:"kind"`      // cpu, mem, disk, service, logins, start
+	Threshold float64 `json:"threshold"` // Prozent bzw. Anzahl
+	Minutes   int     `json:"minutes"`   // so lange muss der Zustand anhalten
+	Target    string  `json:"target,omitempty"`
+}
+
+// Read führt fn mit Lesesperre aus (für Werte, die sich zur Laufzeit ändern können).
+func (c *Config) Read(fn func(c *Config)) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	fn(c)
+}
+
+// Change ändert die Konfiguration atomar: fn ändert eine Kopie, die geprüft und gespeichert wird;
+// erst danach wird sie übernommen. Bei Fehlern bleibt alles beim Alten.
+func (c *Config) Change(fn func(n *Config) error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	n := &Config{}
+	if err := json.Unmarshal(b, n); err != nil {
+		return err
+	}
+	n.Dir, n.path = c.Dir, c.path
+	if err := fn(n); err != nil {
+		return err
+	}
+	if err := n.Validate(); err != nil {
+		return err
+	}
+	if err := n.save(); err != nil {
+		return err
+	}
+	// alle exportierten Felder übernehmen (die Sperre selbst bleibt unangetastet)
+	cv, nv := reflect.ValueOf(c).Elem(), reflect.ValueOf(n).Elem()
+	for i := 0; i < cv.NumField(); i++ {
+		if cv.Type().Field(i).IsExported() {
+			cv.Field(i).Set(nv.Field(i))
+		}
+	}
+	return nil
 }
 
 // DefaultDir: Windows %ProgramData%\remotelyOxygen, Linux /var/lib/remotelyoxygen (root) bzw. ./oxygen-data.
@@ -121,6 +220,59 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("allow %q: %w", a, err)
 		}
 	}
+	if err := c.Update.Validate(); err != nil {
+		return err
+	}
+	if l := c.Lockout; l != nil && (l.MaxFailures < 1 || l.MaxFailures > 100 || l.WindowMinutes < 1 || l.WindowMinutes > 24*60) {
+		return errors.New("lockout: max_failures 1–100, window_minutes 1–1440")
+	}
+	for i, p := range c.PortForward {
+		if p.Name == "" || len(p.Name) > 64 {
+			return fmt.Errorf("port_forward[%d]: Name fehlt", i)
+		}
+		if _, _, err := net.SplitHostPort(p.Listen); err != nil {
+			return fmt.Errorf("port_forward %q: listen: %w", p.Name, err)
+		}
+		if _, _, err := net.SplitHostPort(p.Target); err != nil {
+			return fmt.Errorf("port_forward %q: target: %w", p.Name, err)
+		}
+		if p.Enabled && len(p.Allow) == 0 {
+			return fmt.Errorf("port_forward %q: allow (erlaubte Adressen) ist Pflicht", p.Name)
+		}
+		for _, a := range p.Allow {
+			if _, err := ParseCIDR(a); err != nil {
+				return fmt.Errorf("port_forward %q: allow %q: %w", p.Name, a, err)
+			}
+		}
+	}
+	for i, a := range c.AutoPriority {
+		switch a.Priority {
+		case "idle", "below", "normal", "above", "high":
+		default:
+			return fmt.Errorf("auto_priority[%d]: Priorität %q unbekannt", i, a.Priority)
+		}
+		if a.Name == "" || strings.ContainsAny(a.Name, `/\`) {
+			return fmt.Errorf("auto_priority[%d]: Prozessname ungültig", i)
+		}
+	}
+	if a := c.Alerts; a != nil && a.Enabled {
+		if a.SMTPHost == "" || a.From == "" || len(a.To) == 0 || (a.SMTPPort != 465 && a.SMTPPort != 587 && a.SMTPPort != 25) {
+			return errors.New("alerts: smtp_host, from, to und smtp_port (25, 465, 587) angeben")
+		}
+		for _, r := range a.Rules {
+			switch r.Kind {
+			case "cpu", "mem", "disk", "service", "logins", "start":
+			default:
+				return fmt.Errorf("alerts: Regel %q unbekannt", r.Kind)
+			}
+		}
+	}
+	if c.AuditKeepDays < 0 || c.AuditKeepDays > 3650 {
+		return errors.New("audit_keep_days: 0–3650")
+	}
+	if c.UploadMaxMB < 0 || c.UploadMaxMB > 1<<20 {
+		return errors.New("upload_max_mb ungültig")
+	}
 	return nil
 }
 
@@ -140,6 +292,12 @@ func ParseCIDR(s string) (*net.IPNet, error) {
 func (c *Config) WindowsAuthEnabled() bool { return c.WindowsAuth == nil || *c.WindowsAuth }
 
 func (c *Config) Save() error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.save()
+}
+
+func (c *Config) save() error {
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -179,6 +337,9 @@ func (c *Config) EnsureCert() (certFile, keyFile, fingerprint string, err error)
 	fingerprint = strings.Join(parts, ":")
 	return
 }
+
+// GenCert erzeugt ein neues selbstsigniertes Zertifikat (auch über die Oberfläche).
+func GenCert(certFile, keyFile string) error { return genCert(certFile, keyFile) }
 
 func genCert(certFile, keyFile string) error {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

@@ -1,31 +1,46 @@
-import { api, h, ask, toast, fmtNum, card, pageHead, meter } from './util.js';
+// Computerverwaltung ▸ Prozesse – wie bei RA mit Programmsymbol, Priorität, Modulen und Beenden.
+import { api, h, toast, fmtNum, pageHead, meter, ask } from './util.js';
 import { handleError } from './app.js';
 import { icon } from './icons.js';
+import { table, tool, post } from './ui.js';
+
+const noIcon = new Set(); // PIDs ohne Symbol (Linux, Systemprozesse) – nicht erneut anfragen
+
+function procIcon(p) {
+  if (noIcon.has(p.pid)) return icon('procs', 'pi');
+  const img = h('img', { class: 'pi', src: '/api/sys/procicon?pid=' + p.pid, alt: '', width: '16', height: '16', loading: 'lazy' });
+  img.addEventListener('error', () => { noIcon.add(p.pid); img.replaceWith(icon('procs', 'pi')); }, { once: true });
+  return img;
+}
 
 export function procsView(main) {
-  const filter = h('input', { placeholder: 'Name oder PID filtern…', oninput: () => render() });
-  const info = h('span', { class: 'muted' });
-  const sortSel = h('select', { title: 'Sortierung', onchange: () => load().catch(handleError) },
-    h('option', { value: 'cpu' }, 'Nach CPU'), h('option', { value: 'mem' }, 'Nach Arbeitsspeicher'));
-  const tbody = h('tbody');
-  const refresh = h('button', { class: 'ib', title: 'Aktualisieren', 'aria-label': 'Aktualisieren', onclick: () => load().catch(handleError) }, icon('refresh'));
-  const c = card('procs-page', 'Prozesse', { tools: [filter, info, sortSel, refresh] });
-  c.body.append(h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', { class: 'num' }, 'PID'),
-    h('th', {}, 'Benutzer'), h('th', {}, 'CPU %'), h('th', { class: 'num' }, 'RAM-Nutzung'), h('th', { class: 'num' }, 'CPU-Zeit'), h('th'))), tbody)));
-  main.append(h('div', { class: 'page' }, pageHead('procs', 'Prozesse'), c.el));
-
-  let procs = [];
-  function render() {
-    const f = filter.value.trim().toLowerCase();
-    const list = procs.filter((p) => !f || p.name.toLowerCase().includes(f) || String(p.pid) === f);
-    info.textContent = list.length + ' von ' + procs.length;
-    tbody.replaceChildren(...list.slice(0, 500).map((p) => h('tr', {},
-      h('td', { class: 'name' }, p.name), h('td', { class: 'num' }, p.pid), h('td', {}, p.user || ''),
-      h('td', {}, meter(p.cpu, fmtNum(p.cpu, 1) + ' %')),
-      h('td', { class: 'num' }, fmtNum(p.mem / 1024, 0) + ' KB'), h('td', { class: 'num' }, fmtNum(p.cpu_time, 1) + ' s'),
-      h('td', {}, h('div', { class: 'acts' }, h('button', { class: 'x', title: 'Prozess beenden', 'aria-label': p.name + ' beenden', onclick: () => kill(p) }, icon('close')))))));
-  }
-  async function load() { procs = await api('/api/sys/procs?sort=' + sortSel.value); render(); }
+  const prio = h('select', { 'aria-label': 'Priorität setzen' }, h('option', { value: '' }, 'Priorität …'),
+    ...[['high', 'Hoch'], ['above', 'Höher als normal'], ['normal', 'Normal'], ['below', 'Niedriger als normal'], ['idle', 'Niedrig']].map(([v, l]) => h('option', { value: v }, l)));
+  const t = table({
+    key: (p) => p.pid,
+    limit: 1000,
+    columns: [
+      { key: 'name', label: 'Name', render: (p) => h('span', { class: 'two-i' }, procIcon(p), h('b', {}, p.name)) },
+      { key: 'pid', label: 'PID', num: true, width: 's', render: (p) => String(p.pid) },
+      { key: 'user', label: 'Benutzer', width: 'l', cls: 'clip' },
+      { key: 'cpu', label: 'CPU %', width: 'l', render: (p) => meter(p.cpu, fmtNum(p.cpu, 1) + ' %') },
+      { key: 'mem', label: 'Arbeitsspeicher', num: true, width: 'm', render: (p) => fmtNum(p.mem / 1024, 0) + ' KB' },
+      { key: 'cpu_time', label: 'CPU-Zeit', num: true, width: 'm', render: (p) => fmtNum(p.cpu_time, 1) + ' s' },
+    ],
+    initialSort: ['cpu', -1], select: true,
+    toolbar: [prio, tool('list', 'Module …', () => { const p = t.selected(); if (p) location.hash = '#/dlls?pid=' + p.pid; else toast('Bitte zuerst einen Prozess auswählen', true); }),
+      tool('close', 'Beenden …', () => { const p = t.selected(); if (p) kill(p); else toast('Bitte zuerst einen Prozess auswählen', true); }, { danger: true })],
+  });
+  main.append(h('div', { class: 'page' }, pageHead('procs', 'Prozesse'), t.el));
+  prio.addEventListener('change', async () => {
+    const v = prio.value;
+    prio.value = '';
+    const p = t.selected();
+    if (!v) return;
+    if (!p) return toast('Bitte zuerst einen Prozess auswählen', true);
+    await post('/api/sys/priority', { pid: p.pid, priority: v }, 'Priorität von „' + p.name + '“ geändert');
+  });
+  async function load() { t.set(await api('/api/sys/procs?sort=cpu')); }
   async function kill(p) {
     const r = await ask('„' + p.name + '“ (PID ' + p.pid + ') beenden?', { text: 'Nicht gespeicherte Daten des Programms gehen verloren.',
       ok: 'Beenden', danger: true, checkbox: 'Sofort erzwingen (Linux: SIGKILL)' });
@@ -33,7 +48,8 @@ export function procsView(main) {
     try { await api('/api/sys/kill', { method: 'POST', json: { pid: p.pid, force: !!r.checked } }); toast(p.name + ' wurde beendet'); await load(); }
     catch (e) { handleError(e); }
   }
+  t.loading();
   load().catch(handleError);
-  const t = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 3000);
-  return () => clearInterval(t);
+  const timer = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 3000);
+  return () => clearInterval(timer);
 }

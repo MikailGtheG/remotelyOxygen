@@ -12,7 +12,8 @@ Wants=network-online.target
 
 [Service]
 ExecStart=/usr/local/bin/oxygen-agent -data /var/lib/remotelyoxygen
-Restart=on-failure
+# always: nach einem Update beendet sich der Agent mit Code 75 und systemd startet die neue Datei.
+Restart=always
 RestartSec=5
 # Das Terminal braucht root-Rechte für Verwaltungsaufgaben; der Rest des Systems wird so weit wie möglich abgeschottet.
 NoNewPrivileges=false

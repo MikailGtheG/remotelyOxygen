@@ -3,6 +3,7 @@ package audit
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -31,5 +32,25 @@ func TestRecentAndReload(t *testing.T) {
 	}
 	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
 		t.Fatalf("Rechte %v", st.Mode().Perm())
+	}
+}
+
+func TestPrune(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	old := `{"time":"2020-01-01T00:00:00Z","action":"login.ok"}` + "\n"
+	os.WriteFile(path, []byte(old), 0o600)
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write("login.fail", "x", "1.2.3.4", nil)
+	n, err := l.Prune(30)
+	if err != nil || n != 1 {
+		t.Fatalf("entfernt %d, %v", n, err)
+	}
+	l.Write("logout", "x", "", nil)
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "2020-01-01") || !strings.Contains(string(b), "login.fail") || !strings.Contains(string(b), "logout") {
+		t.Fatalf("Inhalt nach Bereinigung: %s", b)
 	}
 }

@@ -22,7 +22,8 @@ Fernwartung ist ein Generalschlüssel für den Rechner. Jede Entscheidung hier g
 | Fremde Webseite im Browser des Admins (CSRF, Cross-Site-WebSocket) | `SameSite=Strict`, `Origin`-Prüfung bei jedem schreibenden Aufruf und jedem WebSocket, zusätzlich CSRF-Token im Header |
 | XSS / eingeschleuste Inhalte | Strenge CSP (`script-src 'self'`, kein `unsafe-inline`, kein `eval`), keine HTML-Erzeugung aus Daten, `X-Content-Type-Options`, `frame-ancestors 'none'` |
 | Lokaler Benutzer ohne Adminrechte | Konfiguration und Schlüssel liegen in `%ProgramData%\remotelyOxygen` mit ACL nur für SYSTEM und Administratoren. Der Sitzungs-Helfer nimmt nur Verbindungen mit Einmal-Geheimnis an. |
-| Manipulierte Updates | Phase 5: signierte Releases (minisign/Sigstore), reproduzierbare Builds |
+| Manipulierte Updates | Ed25519-signiertes Manifest (Schlüssel offline), SHA-256 und Größe je Datei, kein Downgrade, reproduzierbare Builds, Rollback. Details in [UPDATES.md](UPDATES.md) |
+| Gast mit Einladungslink | Link enthält das Geheimnis nur im URL-Fragment (geht nie an Server-Logs/Proxys), gespeichert wird nur SHA-256, einmal einlösbar, befristet, Gast erreicht nur Fernsteuerung |
 
 ## Regeln im Code
 
@@ -44,7 +45,26 @@ style-src-attr 'none'; img-src 'self' blob: data:; connect-src 'self'; frame-anc
 
 Einzige Lockerung: `style-src-elem 'unsafe-inline'`, weil xterm.js zur Laufzeit `<style>`-Elemente für Farben und Zellgrößen anlegt. Skripte sind davon nicht betroffen. Die Oberfläche erzeugt kein HTML aus Daten, deshalb gibt es keinen Weg, fremde Styles einzuschleusen.
 
-## Bekannte Grenzen in Phase 1
+## Verwaltungsfunktionen (Phase 2)
+
+| Thema | Umsetzung |
+|---|---|
+| Dienste, Registrierung, Benutzer, Aufgaben, Freigaben, Zeit, Umgebung | Windows-APIs direkt (SCM, Registry, NetUser*) oder feste PowerShell-Skripte. Benutzerwerte nur über Umgebungsvariablen `OXY_*` und `-EncodedCommand`, vorher per Regex geprüft. Keine Zeichenketten-Verkettung zu Befehlen. |
+| Registrierung löschen | Schutz vor dem Löschen von Wurzel- und Systemschlüsseln (Mindesttiefe) |
+| Parser für Systemausgaben | Fuzz-getestet (`FuzzParsers`), Ausgaben auf 32 MB und Zeitlimits begrenzt |
+| Selbstaussperrung | IP-Filter und Zugriffsregeln werden abgelehnt (HTTP 409), wenn sie die eigene Sitzung aussperren würden |
+| Login-Sperre | einstellbar (Fehlversuche, Zeitfenster), gesperrte IPs einsehbar und entsperrbar |
+| Sitzungen | einsehbar und einzeln beendbar; nur ein abgeleiteter Schlüssel verlässt den Server, nie die Sitzungs-ID |
+| Portweiterleitung | nur mit Pflicht-Allowlist, höchstens 64 Verbindungen je Regel |
+| E-Mail-Meldungen | nur TLS/STARTTLS, Schutz gegen Header-Injection, Passwort wird nie an die Oberfläche zurückgegeben |
+| Zertifikat | Upload wird vor dem Übernehmen geprüft, Austausch ohne Neustart |
+| Konfiguration | Änderungen atomar über `Config.Change` (prüfen, speichern, übernehmen); ungültige Werte werden abgelehnt |
+| Stabilität | `recoverer` fängt Paniken je Anfrage ab, Race-Detector-Tests, Begrenzung gleichzeitiger Verwaltungsaufrufe |
+
+Jede ändernde Aktion steht im Audit-Log; Passwörter werden nie protokolliert. Das Audit-Log wird nach
+`audit_keep_days` bereinigt.
+
+## Bekannte Grenzen
 
 - Terminal und Dateiverwaltung laufen mit den Rechten des Agent-Prozesses. In Phase 1 sind das die Rechte des Benutzers, unter dem der Agent läuft, und deshalb nur mit Rolle `admin` erreichbar. Ab Phase 2 läuft der Agent als SYSTEM, dann werden Terminal und Dateien mit dem Token des angemeldeten Windows-Kontos ausgeführt.
 - Ohne Dienst (Phase 1) keine Bedienung von Sperrbildschirm, Anmeldemaske und UAC.
