@@ -15,7 +15,7 @@ func TestSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	o := options{dir: t.TempDir(), port: ln.Addr().(*net.TCPAddr).Port, upload: 64, days: 30}
+	o := options{dir: t.TempDir(), port: ln.Addr().(*net.TCPAddr).Port, days: 30}
 	if configure(o) == nil {
 		t.Fatal("Belegter Port akzeptiert")
 	}
@@ -32,8 +32,16 @@ func TestSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(o.dir)
-	if err != nil || cfg.Listen != ln.Addr().String() || cfg.UploadMaxMB != 64 || cfg.Remote == nil || !cfg.Remote.NotifyUser {
+	if err != nil || cfg.Listen != ln.Addr().String() || cfg.UploadMaxMB != 0 || cfg.Remote == nil || !cfg.Remote.NotifyUser {
 		t.Fatal("Einstellungen nicht übernommen", err)
+	}
+	// Eine bewusst gesetzte Grenze bleibt bei „Einstellungen beibehalten“ erhalten.
+	o.upload = 64
+	if err := configure(o); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = config.Load(o.dir); err != nil || cfg.UploadMaxMB != 64 {
+		t.Fatal("Ausdrückliche Uploadgrenze nicht übernommen", err)
 	}
 	o.keep, o.upload = true, 128
 	if err := configure(o); err != nil {

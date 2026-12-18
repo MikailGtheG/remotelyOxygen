@@ -15,5 +15,5 @@
     "display_name": "Authentik"
   },
   "allow": ["192.168.1.0/24", "10.8.0.0/24"],
-  "upload_max_mb": 4096
+  "upload_max_mb": 0
 }
