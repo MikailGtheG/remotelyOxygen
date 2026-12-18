@@ -26,7 +26,7 @@ Stop-ScheduledTask -TaskName 'remotelyOxygen' -ErrorAction SilentlyContinue
 Get-Process oxygen-agent -ErrorAction SilentlyContinue | Stop-Process -Force
 New-Item -ItemType Directory -Force $dir, $data | Out-Null
 Copy-Item $Exe $bin -Force
-& icacls $data /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' "${User}:(OI)(CI)M" | Out-Null
+& icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${User}:(OI)(CI)M" | Out-Null
 & $bin -data $data -listen ":$Port" -init | Write-Host
 
 Get-NetFirewallRule -DisplayName 'remotelyOxygen' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
