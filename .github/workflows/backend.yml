@@ -39,6 +39,14 @@ jobs:
           path: dist/oxygen-server-*
           retention-days: 30
           if-no-files-found: error
+      - name: Prüfnachweise aus den acht Builds erstellen
+        run: sh scripts/audit.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit-nachweise
+          path: dist/audit/
+          retention-days: 30
+          if-no-files-found: error
   race:
     runs-on: ubuntu-latest
     timeout-minutes: 10
