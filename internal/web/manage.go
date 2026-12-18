@@ -406,6 +406,7 @@ type settingsView struct {
 	NotifyUser    bool   `json:"notify_user"`
 	AuditKeepDays int    `json:"audit_keep_days"`
 	UploadMaxMB   int    `json:"upload_max_mb"`
+	Unlimited     bool   `json:"upload_unlimited"`
 	WindowsAuth   bool   `json:"windows_auth"`
 	Listen        string `json:"listen"`
 }
@@ -414,7 +415,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request, _ *auth.Sessio
 	var v settingsView
 	s.o.Cfg.Read(func(c *config.Config) {
 		v = settingsView{NotifyUser: c.Remote != nil && c.Remote.NotifyUser, AuditKeepDays: c.AuditKeepDays,
-			UploadMaxMB: c.UploadMaxMB, WindowsAuth: c.WindowsAuthEnabled(), Listen: c.Listen}
+			UploadMaxMB: c.UploadMaxMB, Unlimited: c.UploadMaxMB == 0, WindowsAuth: c.WindowsAuthEnabled(), Listen: c.Listen}
 	})
 	writeJSON(w, v)
 }
@@ -433,6 +434,11 @@ func (s *Server) settingsSet(w http.ResponseWriter, r *http.Request, _ *auth.Ses
 	err := s.change(r, "settings.general", func(n *config.Config) error {
 		restart = n.Listen != v.Listen || n.WindowsAuthEnabled() != v.WindowsAuth
 		n.Remote = &config.Remote{NotifyUser: v.NotifyUser}
+		// Ältere Weboberflächen ersetzen 0 durch 4096 und senden beim
+		// Speichern das vollständige Objekt zurück.
+		if v.Unlimited && v.UploadMaxMB == 4096 {
+			v.UploadMaxMB = 0
+		}
 		n.AuditKeepDays, n.UploadMaxMB, n.Listen = v.AuditKeepDays, v.UploadMaxMB, v.Listen
 		wa := v.WindowsAuth
 		n.WindowsAuth = &wa

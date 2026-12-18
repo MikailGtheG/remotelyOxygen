@@ -51,7 +51,7 @@ end;
 
 function KeepConfig: Boolean;
 begin
-  Result := HasConfig and Existing.Values[0];
+  Result := HasConfig and (Existing.Values[0] or Existing.Values[1]);
 end;
 
 procedure InitializeWizard;
@@ -63,6 +63,7 @@ begin
   Existing := CreateInputOptionPage(wpSelectDir, 'Vorhandene Installation', 'Konfiguration im Benutzerprofil gefunden',
     'Schließen Sie den laufenden Agenten. Zertifikat und Anmelderegeln bleiben erhalten.', True, False);
   Existing.Add('Einstellungen beibehalten');
+  Existing.Add('Nur das Uploadlimit aufheben, übrige Einstellungen behalten');
   Existing.Add('Netzwerk, Uploadlimit und Protokollaufbewahrung neu festlegen');
   Existing.SelectedValueIndex := 0;
   Access := CreateInputOptionPage(Existing.ID, 'Zugriff auf diesen Computer', 'Wer darf die Anmeldung erreichen?',
@@ -74,10 +75,10 @@ begin
     'Für Netzwerkzugriff z. B. 192.168.1.25 oder 192.168.1.0/24 eingeben. Die Windows-Firewall bleibt unverändert.');
   Config.Add('HTTPS-Port (1 bis 65535)', False);
   Config.Add('Zugelassene IP-Adresse oder CIDR-Netz', False);
-  Config.Add('Maximale Dateigröße in MiB', False);
+  Config.Add('Maximale Dateigröße in MiB (0 = unbegrenzt)', False);
   Config.Add('Protokolle aufbewahren in Tagen (0 = unbegrenzt)', False);
   Config.Values[0] := '2000';
-  Config.Values[2] := '4096';
+  Config.Values[2] := '0';
   Config.Values[3] := '90';
 end;
 
@@ -105,7 +106,10 @@ var
 begin
   Result := '';
   Args := '-data "' + DataDir + '" -info "' + InfoFile + '"';
-  if KeepConfig then Args := Args + ' -keep'
+  if KeepConfig then begin
+    Args := Args + ' -keep';
+    if Existing.Values[1] then Args := Args + ' -unlimited';
+  end
   else begin
     Net := '';
     if Access.Values[1] then begin

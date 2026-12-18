@@ -201,3 +201,21 @@ func (r *respRec) Write(b []byte) (int, error) { return len(b), nil }
 func (r *respRec) WriteHeader(c int)           { r.code = c }
 
 func mustURL(s string) *url.URL { u, _ := url.Parse(s); return u }
+
+func TestUnlimitedUploadSettings(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	c.login(t, "admin", "richtig-123")
+	var v settingsView
+	if c.json("GET", "/api/settings", "", &v) != 200 || !v.Unlimited || v.UploadMaxMB != 0 {
+		t.Fatalf("Standardwert: %+v", v)
+	}
+	v.UploadMaxMB = 4096
+	data, _ := json.Marshal(v)
+	if c.json("POST", "/api/settings", string(data), nil) != 200 {
+		t.Fatal("Einstellungen nicht gespeichert")
+	}
+	if c.json("GET", "/api/settings", "", &v) != 200 || v.UploadMaxMB != 0 {
+		t.Fatal("Alte Oberfläche hat das Limit reaktiviert")
+	}
+}

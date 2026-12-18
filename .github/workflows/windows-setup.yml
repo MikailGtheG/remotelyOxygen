@@ -53,6 +53,7 @@ jobs:
           }
           Install-TestSetup
           if ((Get-Content $cfg -Raw | ConvertFrom-Json).listen -ne '127.0.0.1:2000') { throw 'Falsche Bindung' }
+          if ((Get-Content $cfg -Raw | ConvertFrom-Json).upload_max_mb -gt 0) { throw 'Uploadlimit aktiv' }
           if (!(Test-Path "$dir\oxygen-agent.exe")) { throw 'Agent fehlt' }
           $before = (Get-FileHash $cfg).Hash
           Install-TestSetup

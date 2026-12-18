@@ -237,3 +237,41 @@ func TestTreeResumeMtimeTrashAttr(t *testing.T) {
 		t.Fatalf("trashinfo: %s", info)
 	}
 }
+
+func TestUnlimitedUploadAndResume(t *testing.T) {
+	dir := t.TempDir()
+	h := &Handler{Audit: (&rec{}).audit}
+	target := "/u?dir=" + url.QueryEscape(dir) + "&name=large.bin"
+	for _, suffix := range []string{"", "&offset=2097152"} {
+		r := httptest.NewRequest("POST", target+suffix, bytes.NewReader(make([]byte, 2<<20)))
+		w := httptest.NewRecorder()
+		h.UploadHandler(w, r)
+		if w.Code != 200 {
+			t.Fatalf("Upload %s: %d %s", suffix, w.Code, w.Body)
+		}
+	}
+	st, err := os.Stat(filepath.Join(dir, "large.bin"))
+	if err != nil || st.Size() != 4<<20 {
+		t.Fatal("Datei unvollständig", err)
+	}
+	h.SetMaxUpload(4 << 20)
+	w := httptest.NewRecorder()
+	h.UploadHandler(w, httptest.NewRequest("POST", target+"&offset=4194304", strings.NewReader("x")))
+	if w.Code != 413 {
+		t.Fatal("Ausgeschöpftes Limit muss gelten")
+	}
+}
+
+// Der Inhalt ist hier unerheblich. Nur die Länge des Streams wird geprüft.
+type uploadStream struct{}
+
+func (uploadStream) Read(b []byte) (int, error) { return len(b), nil }
+
+func TestStreamAboveFourGiB(t *testing.T) {
+	const size = 1<<32 + 1
+	r := httptest.NewRequest("POST", "/", io.LimitReader(uploadStream{}, size))
+	n, err := io.Copy(io.Discard, uploadBody(httptest.NewRecorder(), r, 0, 0))
+	if err != nil || n != size {
+		t.Fatalf("Unbegrenzter Stream bei %d Bytes abgebrochen: %v", n, err)
+	}
+}

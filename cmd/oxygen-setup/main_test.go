@@ -42,6 +42,13 @@ func TestSetup(t *testing.T) {
 	if cfg, err = config.Load(o.dir); err != nil || cfg.UploadMaxMB != 64 {
 		t.Fatal("Vorhandene Einstellungen überschrieben")
 	}
+	o.unlimited = true
+	if err := configure(o); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = config.Load(o.dir); err != nil || cfg.UploadMaxMB != 0 || cfg.AuditKeepDays != 30 || cfg.Listen != ln.Addr().String() {
+		t.Fatal("Uploadlimit nicht isoliert aufgehoben", err)
+	}
 }
 
 func TestNetwork(t *testing.T) {

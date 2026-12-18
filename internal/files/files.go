@@ -478,6 +478,15 @@ func (h *Handler) DownloadHandler(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 
+// Ohne Größenlimit direkt aus dem Request streamen. Bei ausgeschöpftem
+// positivem Limit darf auch beim Fortsetzen kein weiteres Byte folgen.
+func uploadBody(w http.ResponseWriter, r *http.Request, limit, offset int64) io.Reader {
+	if limit == 0 {
+		return r.Body
+	}
+	return http.MaxBytesReader(w, r.Body, limit-offset)
+}
+
 // UploadHandler: POST ?dir=&name=[&overwrite=1], Body = Dateiinhalt. Wird erst in eine temporäre Datei
 // im Zielordner geschrieben und danach umbenannt – kein halber Upload unter dem Zielnamen.
 func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
@@ -519,7 +528,7 @@ func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
 		mode = fi.Mode().Perm()
 	}
 	_ = tmp.Chmod(mode)
-	body := http.MaxBytesReader(w, r.Body, h.maxUpload())
+	body := uploadBody(w, r, h.maxUpload(), 0)
 	n, err := io.Copy(tmp, body)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
@@ -565,7 +574,7 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request, dst, off string
 		return
 	}
 	limit := h.maxUpload()
-	if offset > limit {
+	if limit > 0 && offset > limit {
 		http.Error(w, "Datei zu groß", http.StatusRequestEntityTooLarge)
 		return
 	}
@@ -585,7 +594,7 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request, dst, off string
 	src.Close()
 	var n int64
 	if err == nil {
-		n, err = io.Copy(tmp, http.MaxBytesReader(w, r.Body, limit-offset))
+		n, err = io.Copy(tmp, uploadBody(w, r, limit, offset))
 	}
 	if err == nil {
 		err = tmp.Chmod(fi.Mode().Perm())
