@@ -127,3 +127,5 @@ Aufbau und Schnittstellen: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) · Sicherh
 - **Update-System:** manipulierte Manifeste/Dateien, falscher Zertifikats-Pin, falscher Kanal, Rollback.
 - **Fuzzing** der Parser für Systemausgaben, Race-Detector für Server und Portweiterleitung.
 - **Noch nicht auf echter Hardware getestet:** die Windows-Teile (Anmeldung über `LogonUserW`, GDI-Aufnahme, `SendInput`, ConPTY, Prozess-APIs). Sie sind für amd64/arm64 kompiliert und mit `go vet` geprüft.
+
+Hinweise zur [Vorbereitung des externen Sicherheitsaudits](docs/AUDIT.md).
