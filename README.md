@@ -66,6 +66,12 @@ Die EXE installiert für den aktuellen Benutzer. Das sichtbare Agentenfenster bl
 
 Zum Ändern den Agenten beenden und das Setup erneut öffnen. Die Voreinstellung übernimmt die vorhandene Konfiguration. Mit **Nur das Uploadlimit aufheben** bleibt die übrige Konfiguration intakt. Die dritte Auswahl ersetzt Port, Netzwerkfreigabe, Uploadlimit und Aufbewahrung und schaltet Verbindungshinweise ein. Zertifikate und Anmelderegeln bleiben erhalten. Die Deinstallation über Windows entfernt das Programm. Konfiguration, Schlüssel und Protokolle bleiben in `%LOCALAPPDATA%\remotelyOxygen\Data`. Das bisherige systemweite Setup in `%ProgramData%` wird nicht migriert. Vorhandene Installationen nicht parallel auf demselben Port betreiben.
 
+### Windows Installer (MSI)
+
+Alternativ die Datei `remotelyOxygen-x64.msi` oder `remotelyOxygen-arm64.msi` aus dem GitHub-Actions-Artefakt **remotelyOxygen-MSI** verwenden. Das MSI ist ein unsignierter Testbuild für das eigene Benutzerkonto. Der Dialog fragt HTTPS-Port, zulässige Quell-IP oder Netz und Aufbewahrung in Tagen ab. Ein leeres Netzfeld beschränkt den Zugriff auf diesen Computer. Die Installation öffnet keine Firewall-Ports. Uploads sind bei Erstinstallation unbegrenzt.
+
+Nach Abschluss **remotelyOxygen (MSI)** im Startmenü öffnen. Die Konsole zeigt den Fingerabdruck des Zertifikats. Bestehende MSI-Konfigurationen unter `%LOCALAPPDATA%\remotelyOxygen-MSI\Data` bleiben bei Deinstallation und erneuter Installation erhalten. Der EXE-Installer verwendet ein eigenes Verzeichnis. Nur eine Variante zur gleichen Zeit auf demselben Port betreiben.
+
 ### Linux
 
 ```sh

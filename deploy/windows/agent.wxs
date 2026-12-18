@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="remotelyOxygen (MSI-Testbuild)" Manufacturer="remotelyOxygen" Version="0.2.0"
+           UpgradeCode="F3D0C132-9FEB-4238-9373-08CC724F5941" Scope="perUser" Language="1031" Codepage="1252">
+    <MajorUpgrade DowngradeErrorMessage="Eine neuere Version ist bereits installiert." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="OXYPORT" Value="2000" Secure="yes" />
+    <Property Id="OXYDAYS" Value="90" Secure="yes" />
+    <Property Id="OXYNET" Secure="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLDIR" Name="remotelyOxygen-MSI">
+        <Component Id="Agent" Guid="87316050-3601-4AE7-88EB-83F1F646A98F">
+          <RegistryValue Root="HKCU" Key="Software\remotelyOxygen\MSI" Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+          <File Id="AgentExe" Source="$(AgentFile)" Name="oxygen-agent.exe" />
+          <RemoveFolder Id="RemoveApp" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="Shortcuts" Guid="B6D7BC4A-8DAA-47F3-9694-D5B54E41B1D1">
+        <Shortcut Id="AgentShortcut" Name="remotelyOxygen (MSI)" Target="[#AgentExe]" WorkingDirectory="INSTALLDIR"
+                  Arguments="-data &quot;[LocalAppDataFolder]remotelyOxygen-MSI\Data&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\remotelyOxygen\MSI" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Main" Title="remotelyOxygen" Level="1">
+      <ComponentRef Id="Agent" />
+      <ComponentRef Id="Shortcuts" />
+    </Feature>
+    <Binary Id="SetupHelper" SourceFile="$(HelperFile)" />
+    <CustomAction Id="ConfigureProfile" BinaryRef="SetupHelper" ExeCommand="msi &quot;[OXYPORT]&quot; &quot;[OXYDAYS]&quot; &quot;[OXYNET]&quot;"
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="ConfigureProfile" After="InstallFiles" Condition="NOT Installed AND NOT REMOVE" />
+    </InstallExecuteSequence>
+    <UI>
+      <TextStyle Id="Normal" FaceName="Segoe UI" Size="9" />
+      <TextStyle Id="Heading" FaceName="Segoe UI" Size="12" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="Normal" />
+      <Dialog Id="OxygenOptions" Width="380" Height="268" Title="remotelyOxygen installieren">
+        <Control Id="Title" Type="Text" X="16" Y="10" Width="350" Height="23" Text="{\Heading}Verbindung einrichten" />
+        <Control Id="Note" Type="Text" X="16" Y="38" Width="349" Height="35" Text="Installation im aktuellen Benutzerkonto. Der Agent startet über das Startmenü. Die Windows-Firewall bleibt unverändert." />
+        <Control Id="PortLabel" Type="Text" X="16" Y="79" Width="154" Height="16" Text="HTTPS-Port (1 - 65535)" />
+        <Control Id="Port" Type="Edit" X="175" Y="76" Width="82" Height="18" Property="OXYPORT" />
+        <Control Id="NetLabel" Type="Text" X="16" Y="104" Width="154" Height="16" Text="Erlaubte IP oder CIDR-Netz" />
+        <Control Id="Network" Type="Edit" X="175" Y="101" Width="185" Height="18" Property="OXYNET" />
+        <Control Id="Hint" Type="Text" X="16" Y="125" Width="345" Height="24" Text="Leer lassen für rein lokalen Zugriff. Beispiel für ein Netz: 192.168.1.0/24" />
+        <Control Id="DaysLabel" Type="Text" X="16" Y="154" Width="154" Height="18" Text="Audit-Aufbewahrung (Tage)" />
+        <Control Id="Days" Type="Edit" X="175" Y="151" Width="82" Height="18" Property="OXYDAYS" />
+        <Control Id="Summary" Type="Text" X="16" Y="179" Width="345" Height="35" Text="Uploads sind unbegrenzt. 0 Tage bedeutet unbegrenzte Aufbewahrung. Vorhandene MSI-Einstellungen bleiben erhalten." />
+        <Control Id="Divider" Type="Line" X="0" Y="223" Width="380" Height="1" />
+        <Control Id="OK" Type="PushButton" X="185" Y="234" Width="85" Height="21" Default="yes" Text="Installieren">
+          <Publish Event="EndDialog" Value="Return" Condition="OXYPORT &gt;= 1 AND OXYPORT &lt;= 65535 AND OXYDAYS &gt;= 0 AND OXYDAYS &lt;= 3650" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="277" Y="234" Width="85" Height="21" Cancel="yes" Text="Abbrechen">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+      <InstallUISequence>
+        <Show Dialog="OxygenOptions" Before="ExecuteAction" Condition="NOT Installed AND NOT REMOVE" />
+      </InstallUISequence>
+    </UI>
+  </Package>
+</Wix>

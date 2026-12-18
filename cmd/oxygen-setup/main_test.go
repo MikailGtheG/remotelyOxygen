@@ -64,3 +64,11 @@ func TestNetwork(t *testing.T) {
 		}
 	}
 }
+
+func TestMSIRejectsInvalidProperties(t *testing.T) {
+	for _, args := range [][]string{{"0", "90", ""}, {"65536", "1", ""}, {"2000", "-1", ""}, {"2000", "90", "0.0.0.0/0"}, {"2000", "90", "", "-keep"}} {
+		if configureMSI(t.TempDir(), args) == nil {
+			t.Fatalf("Ungültige Eingabe akzeptiert: %v", args)
+		}
+	}
+}

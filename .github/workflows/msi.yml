@@ -1,0 +1,62 @@
+name: MSI
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - name: WiX und Dialogdefinition prüfen
+        run: |
+          dotnet tool install wix --version 5.0.2 --tool-path .tools
+          if ($LASTEXITCODE) { exit 1 }
+          .tools\wix.exe build -arch x64 -d AgentFile=C:\Windows\System32\notepad.exe -d HelperFile=C:\Windows\System32\notepad.exe -o "$env:RUNNER_TEMP\validation.msi" deploy/windows/agent.wxs
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - name: MSI-Pakete erstellen
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $env:CGO_ENABLED = '0'
+          go test ./cmd/oxygen-setup
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($arch in 'amd64','arm64') {
+            $env:GOARCH = $arch
+            $platform = if ($arch -eq 'amd64') { 'x64' } else { 'arm64' }
+            go build -trimpath -buildvcs=false -ldflags "-s -w" -o "dist/agent-$arch.exe" ./cmd/oxygen-agent
+            if ($LASTEXITCODE) { exit 1 }
+            go build -trimpath -buildvcs=false -ldflags "-s -w" -o "dist/helper-$arch.exe" ./cmd/oxygen-setup
+            if ($LASTEXITCODE) { exit 1 }
+            .tools\wix.exe build -arch $platform -d "AgentFile=dist/agent-$arch.exe" -d "HelperFile=dist/helper-$arch.exe" -o "dist/remotelyOxygen-$platform.msi" deploy/windows/agent.wxs
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Port, Netz, Konfiguration und Deinstallation auf x64 prüfen
+        run: |
+          $msi = (Resolve-Path dist/remotelyOxygen-x64.msi).Path
+          $dir = "$env:LOCALAPPDATA\remotelyOxygen-MSI"
+          function Invoke-PackageTest([string]$options) {
+            $log = "$env:RUNNER_TEMP\msi.log"
+            $process = Start-Process msiexec.exe -ArgumentList "$options /qn /norestart /l*v `"$log`"" -Wait -PassThru
+            if ($process.ExitCode) {
+              Select-String -Path $log -Pattern 'error |return value 3|ConfigureProfile' -Context 1,1 | Select-Object -Last 25
+              throw "MSI-Fehler $($process.ExitCode)"
+            }
+          }
+          Invoke-PackageTest "/i `"$msi`" OXYPORT=24443 OXYDAYS=35 OXYNET=192.0.2.0/24"
+          $cfg = Get-Content "$dir\Data\config.json" -Raw | ConvertFrom-Json
+          if ($cfg.listen -ne ':24443' -or '192.0.2.0/24' -notin $cfg.allow -or $cfg.upload_max_mb -gt 0 -or $cfg.audit_keep_days -ne 35) { throw 'Falsche Einstellungen' }
+          if (!(Test-Path "$dir\oxygen-agent.exe")) { throw 'Agent fehlt' }
+          Invoke-PackageTest "/x `"$msi`""
+          if ((Test-Path "$dir\oxygen-agent.exe") -or !(Test-Path "$dir\Data\config.json")) { throw 'Deinstallation fehlerhaft' }
+          Get-FileHash dist/*.msi | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remotelyOxygen-MSI
+          path: dist/*.msi
+          if-no-files-found: error
+          retention-days: 30
