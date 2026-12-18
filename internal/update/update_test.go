@@ -234,3 +234,30 @@ func TestBootRollback(t *testing.T) {
 		t.Fatalf("Zustand nach Rollback: %+v", st)
 	}
 }
+
+func TestStateFailurePreservesFiles(t *testing.T) {
+	dir := t.TempDir()
+	u, err := New(dir, "0.1.0", Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "agent")
+	os.WriteFile(exe, []byte("alt"), 0o755)
+	os.WriteFile(filepath.Join(u.dir, "neu"), []byte("neu"), 0o755)
+	hash, _, _ := FileSHA256(filepath.Join(u.dir, "neu"))
+	if err := os.Mkdir(filepath.Join(u.dir, "state.json.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if u.stageLocked(exe, "0.2.0", File{Name: "neu", SHA256: hash}) == nil || u.st.Pending != nil {
+		t.Fatal("Tausch ohne gespeicherten Zustand")
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "alt" {
+		t.Fatal("Original verändert")
+	}
+	os.WriteFile(exe+".old", []byte("Backup"), 0o755)
+	u.st.Pending = &Pending{To: u.version, Exe: exe}
+	u.Commit()
+	if b, _ := os.ReadFile(exe + ".old"); string(b) != "Backup" || u.st.Pending == nil {
+		t.Fatal("Backup trotz fehlgeschlagener Bestätigung entfernt")
+	}
+}

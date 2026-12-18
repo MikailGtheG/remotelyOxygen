@@ -153,7 +153,7 @@ func New(dataDir, version string, s Settings) (*Updater, error) {
 		_ = u.saveLocked()
 	}
 	u.Audit = func(string, map[string]string) {}
-	u.Restart = func() { restart(u.set.TaskName) }
+	u.Restart = func() { restart(u.Status().Settings.TaskName) }
 	u.Apply(s)
 	return u, nil
 }
@@ -272,7 +272,7 @@ func (u *Updater) Status() Status {
 	defer u.mu.Unlock()
 	s := Status{Version: u.version, Platform: Platform(), Settings: u.set, AgentID: u.st.AgentID, LastCheck: u.st.LastCheck,
 		LastError: u.st.LastError, Available: u.st.Available, Busy: u.busy, InWindow: InWindow(u.set.Window, time.Now()),
-		Signed: u.set.PublicKey != "" || PublicKey != "", History: u.st.History}
+		Signed: u.set.PublicKey != "" || PublicKey != "", History: append([]HistItem(nil), u.st.History...)}
 	if m := u.st.Available; m != nil {
 		s.Newer = Compare(m.Version, u.version) > 0
 		s.Eligible = Eligible(u.st.AgentID, m.Version, m.Rollout)
@@ -425,18 +425,40 @@ func (u *Updater) fetch(ctx context.Context, manifestURL string, f File, dst str
 // Install tauscht die laufende Programmdatei gegen die geprüfte neue aus und startet neu.
 // Die alte Datei bleibt als .old liegen, bis die neue Version 2 Minuten stabil läuft (Rollback).
 func (u *Updater) Install(ctx context.Context) error {
+	return u.install(ctx, false)
+}
+
+func (u *Updater) install(ctx context.Context, auto bool) error {
 	u.mu.Lock()
-	if u.busy {
+	if u.busy || u.st.Pending != nil {
 		u.mu.Unlock()
 		return errors.New("Update läuft bereits")
 	}
 	u.busy = true
 	m := u.st.Available
+	set := u.set
 	u.mu.Unlock()
 	defer func() { u.mu.Lock(); u.busy = false; u.mu.Unlock() }()
 	if m == nil {
 		return errors.New("kein Update verfügbar – erst prüfen")
 	}
+	// Der veränderbare lokale Zustand ist kein Signaturnachweis.
+	data, err := os.ReadFile(filepath.Join(u.dir, "manifest.json"))
+	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(filepath.Join(u.dir, "manifest.json.sig"))
+	if err != nil {
+		return err
+	}
+	verified, err := Verify(data, sig, set.PublicKey)
+	if err != nil {
+		return err
+	}
+	if verified.Version != m.Version || (set.Channel == "stable" && verified.Channel != "stable") {
+		return errors.New("Manifest geändert, bitte erneut prüfen")
+	}
+	m = verified
 	if Compare(m.Version, u.version) <= 0 {
 		return errors.New("Version " + m.Version + " ist nicht neuer")
 	}
@@ -454,17 +476,34 @@ func (u *Updater) Install(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := swap(exe, filepath.Join(u.dir, f.Name), f.SHA256); err != nil {
+	u.mu.Lock()
+	if set != u.set || (auto && (set.Mode != "auto" || !InWindow(set.Window, time.Now()) || !Eligible(u.st.AgentID, m.Version, m.Rollout))) {
+		u.mu.Unlock()
+		return errors.New("Update verschoben: Einstellungen, Rollout oder Zeitfenster geändert")
+	}
+	err = u.stageLocked(exe, m.Version, f)
+	u.mu.Unlock()
+	if err != nil {
 		u.history(m.Version, "fehlgeschlagen", err.Error())
 		return err
 	}
-	u.mu.Lock()
-	u.st.Pending = &Pending{From: u.version, To: m.Version, Exe: exe, Since: time.Now().UTC()}
-	_ = u.saveLocked()
-	u.mu.Unlock()
 	u.Audit("update.install", map[string]string{"from": u.version, "to": m.Version})
 	log.Printf("Update %s → %s installiert, Neustart", u.version, m.Version)
 	go func() { time.Sleep(time.Second); u.Restart() }()
+	return nil
+}
+
+// Erst den Rückweg sichern, dann die laufende Datei austauschen.
+func (u *Updater) stageLocked(exe, version string, f File) error {
+	u.st.Pending = &Pending{From: u.version, To: version, Exe: exe, Since: time.Now().UTC()}
+	if err := u.saveLocked(); err != nil {
+		u.st.Pending = nil
+		return fmt.Errorf("Rollback-Zustand nicht gespeichert: %w", err)
+	}
+	if err := swap(exe, filepath.Join(u.dir, f.Name), f.SHA256); err != nil {
+		u.st.Pending = nil
+		return errors.Join(err, u.saveLocked())
+	}
 	return nil
 }
 
@@ -525,8 +564,11 @@ func Boot(dataDir, version, taskName string) {
 		return
 	}
 	p.Attempts++
-	_ = saveState(dir, &st)
-	if p.Attempts <= 3 {
+	err := saveState(dir, &st)
+	if err != nil {
+		log.Printf("Startversuch nicht gespeichert, Rollback erforderlich: %v", err)
+	}
+	if err == nil && p.Attempts <= 3 {
 		return
 	}
 	old := p.Exe + ".old"
@@ -534,13 +576,20 @@ func Boot(dataDir, version, taskName string) {
 		return
 	}
 	_ = os.Remove(p.Exe + ".bad")
-	if os.Rename(p.Exe, p.Exe+".bad") != nil || os.Rename(old, p.Exe) != nil {
+	if err := os.Rename(p.Exe, p.Exe+".bad"); err != nil {
+		log.Printf("Rollback nicht möglich: %v", err)
+		return
+	}
+	if err := os.Rename(old, p.Exe); err != nil {
+		log.Printf("Rollback fehlgeschlagen: %v", errors.Join(err, os.Rename(p.Exe+".bad", p.Exe)))
 		return
 	}
 	st.History = append(st.History, HistItem{Time: time.Now().UTC(), From: p.From, To: p.To, Result: "zurückgerollt",
 		Detail: "neue Version startete dreimal nicht stabil"})
 	st.Pending = nil
-	_ = saveState(dir, &st)
+	if err := saveState(dir, &st); err != nil {
+		log.Printf("Rollback nicht protokolliert: %v", err)
+	}
 	log.Printf("Update %s → %s zurückgerollt", p.From, p.To)
 	if taskName == "" {
 		taskName = "remotelyOxygen"
@@ -559,9 +608,15 @@ func (u *Updater) Commit() {
 		u.mu.Unlock()
 		return
 	}
+	prev := u.st.History
 	u.st.Pending = nil
 	u.st.History = append(u.st.History, HistItem{Time: time.Now().UTC(), From: p.From, To: p.To, Result: "installiert"})
-	_ = u.saveLocked()
+	if err := u.saveLocked(); err != nil {
+		u.st.Pending, u.st.History = p, prev
+		u.mu.Unlock()
+		log.Printf("Bestätigung nicht gespeichert, Backup bleibt erhalten: %v", err)
+		return
+	}
 	u.mu.Unlock()
 	_ = os.Remove(p.Exe + ".old")
 	_ = os.Remove(p.Exe + ".bad")
@@ -578,6 +633,7 @@ func (u *Updater) Run(ctx context.Context) {
 		_, _ = rand.Read(b)
 		return d + time.Duration(int(b[0])<<8|int(b[1]))%(10*60)*time.Second
 	}
+	inWindow := false
 	next := time.Now().Add(jitter(time.Minute))
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -591,7 +647,11 @@ func (u *Updater) Run(ctx context.Context) {
 			u.mu.Lock()
 			set := u.set
 			u.mu.Unlock()
-			if set.Mode == "off" || time.Now().Before(next) {
+			now := time.Now()
+			open := set.Mode == "auto" && InWindow(set.Window, now)
+			entered := open && !inWindow
+			inWindow = open
+			if set.Mode == "off" || (!entered && now.Before(next)) {
 				continue
 			}
 			next = time.Now().Add(jitter(time.Duration(set.IntervalHours) * time.Hour))
@@ -618,7 +678,7 @@ func (u *Updater) cycle(ctx context.Context, set Settings) {
 		return
 	}
 	if newer && set.Mode == "auto" && InWindow(set.Window, time.Now()) {
-		if err := u.Install(ctx); err != nil {
+		if err := u.install(ctx, true); err != nil {
 			log.Printf("Update-Installation: %v", err)
 		}
 	}

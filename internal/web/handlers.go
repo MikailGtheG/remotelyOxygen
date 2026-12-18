@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -196,11 +197,16 @@ func (s *Server) handleTerm(w http.ResponseWriter, r *http.Request, sess *auth.S
 	shell := q.Get("shell")
 	cols, _ := strconv.Atoi(q.Get("c"))
 	rows, _ := strconv.Atoi(q.Get("r"))
-	ws, err := wsock.Upgrade(w, r)
+	ws, err := wsock.Upgrade(w, r.WithContext(sess.Context()))
 	if err != nil {
 		return
 	}
 	defer ws.Close()
+	stop := context.AfterFunc(sess.Context(), func() { ws.Close() })
+	defer stop()
+	if sess.Context().Err() != nil {
+		return
+	}
 	ip := clientIP(r)
 	s.o.Audit.Write("term.start", sess.Name, ip, map[string]string{"shell": shell})
 	start := time.Now()
@@ -218,7 +224,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 		return
 	}
 	s.notifyRemote(sess)
-	s.remote.Stream(w, r)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(sess.Context(), cancel)
+	defer stop()
+	s.remote.Stream(w, r.WithContext(ctx))
 }
 
 // notifyRemote: Hinweis auf dem Bildschirm des Rechners (Einstellung „Benutzer benachrichtigen“),
@@ -245,11 +255,16 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
-	ws, err := wsock.Upgrade(w, r)
+	ws, err := wsock.Upgrade(w, r.WithContext(sess.Context()))
 	if err != nil {
 		return
 	}
 	defer ws.Close()
+	stop := context.AfterFunc(sess.Context(), func() { ws.Close() })
+	defer stop()
+	if sess.Context().Err() != nil {
+		return
+	}
 	// Host-Bildschirmüberwachung: auch Admins können bewusst nur zusehen (?view=1)
 	viewOnly := (sess.Role != config.RoleAdmin && !(sess.Guest && sess.GuestControl)) || r.URL.Query().Get("view") == "1"
 	ip := clientIP(r)

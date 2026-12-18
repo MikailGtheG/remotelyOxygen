@@ -266,3 +266,60 @@ func TestOIDCIssuerMismatchInDiscovery(t *testing.T) {
 		t.Fatal("Discovery mit falschem Issuer akzeptiert")
 	}
 }
+
+func TestPollingDoesNotRenewSession(t *testing.T) {
+	s := NewStore()
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	v := s.Create(Identity{})
+	r := httptest.NewRequest("GET", "/api/sys/load", nil)
+	r.AddCookie(&http.Cookie{Name: CookieName, Value: v.ID})
+	now = now.Add(25 * time.Minute)
+	if s.FromRequest(r) == nil {
+		t.Fatal("premature expiry")
+	}
+	now = now.Add(6 * time.Minute)
+	if s.FromRequest(r) != nil || v.Context().Err() == nil {
+		t.Fatal("polling renewed session or failed to revoke streams")
+	}
+}
+
+func TestSessionRevocation(t *testing.T) {
+	s := NewStore()
+	v := s.Create(Identity{})
+	s.Delete(v.ID)
+	if v.Context().Err() == nil {
+		t.Fatal("logout did not cancel session")
+	}
+	for _, absolute := range []bool{false, true} {
+		s := NewStore()
+		if absolute {
+			s.Absolute = 30 * time.Millisecond
+		} else {
+			s.Idle = 30 * time.Millisecond
+		}
+		v := s.Create(Identity{})
+		select {
+		case <-v.Context().Done():
+		case <-time.After(3 * time.Second):
+			t.Fatal("session not cancelled without requests")
+		}
+	}
+}
+
+func TestGuestRevocation(t *testing.T) {
+	s := NewStore()
+	v := s.Create(Identity{}, func(x *Session) {
+		x.Guest = true
+		x.GuestUntil = time.Now().Add(50 * time.Millisecond)
+	})
+	select {
+	case <-v.Context().Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("Gast nach Ablauf noch verbunden")
+	}
+	v = s.Create(Identity{})
+	if !s.Kill(PublicKey(v.ID)) || v.Context().Err() == nil {
+		t.Fatal("Widerruf hat die Sitzung nicht abgebrochen")
+	}
+}

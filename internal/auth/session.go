@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -28,6 +29,9 @@ type Session struct {
 	CSRF     string
 	Created  time.Time
 	lastSeen time.Time
+	ctx      context.Context
+	cancel   context.CancelFunc
+	timer    *time.Timer
 	IP       string
 	Agent    string   // Browser (gekürzt), für „Aktive Sitzungen“
 	Groups   []string // SIDs bzw. OIDC-Gruppen der Anmeldung (Schutz vor Selbstaussperrung)
@@ -63,8 +67,8 @@ func (s *Store) List() []Info {
 	defer s.mu.Unlock()
 	out := []Info{}
 	for k, v := range s.m {
-		if s.expired(v, now) || (v.Guest && now.After(v.GuestUntil)) {
-			delete(s.m, k)
+		if s.expired(v, now) {
+			s.revokeLocked(k)
 			continue
 		}
 		out = append(out, Info{Key: PublicKey(v.ID), Name: v.Name, Source: v.Source, Role: v.Role, IP: v.IP, Agent: v.Agent,
@@ -79,7 +83,7 @@ func (s *Store) Kill(key string) bool {
 	defer s.mu.Unlock()
 	for k, v := range s.m {
 		if PublicKey(v.ID) == key {
-			delete(s.m, k)
+			s.revokeLocked(k)
 			return true
 		}
 	}
@@ -112,23 +116,59 @@ func (s *Store) Create(id Identity, opts ...func(*Session)) *Session {
 	for _, o := range opts {
 		o(sess)
 	}
+	sess.ctx, sess.cancel = context.WithCancel(context.Background())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, v := range s.m {
 		if s.expired(v, now) {
-			delete(s.m, k)
+			s.revokeLocked(k)
 		}
 	}
 	s.m[sess.ID] = sess
+	sess.timer = time.AfterFunc(s.remaining(sess, now), func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.m[sess.ID] != sess {
+			return
+		}
+		now := s.now()
+		left := s.remaining(sess, now)
+		if left <= 0 {
+			s.revokeLocked(sess.ID)
+			return
+		}
+		sess.timer.Reset(left)
+	})
 	return sess
 }
 
 func (s *Store) expired(v *Session, now time.Time) bool {
-	return now.Sub(v.lastSeen) > s.Idle || now.Sub(v.Created) > s.Absolute
+	return s.remaining(v, now) < 0
+}
+
+func (s *Store) remaining(v *Session, now time.Time) time.Duration {
+	left := min(s.Idle-now.Sub(v.lastSeen), s.Absolute-now.Sub(v.Created))
+	if v.Guest {
+		return min(left, v.GuestUntil.Sub(now))
+	}
+	return left
 }
 
 // Get liefert die Sitzung und verlängert den Leerlauf-Ablauf; abgelaufene werden entfernt.
-func (s *Store) Get(id string) *Session {
+func (s *Store) Get(id string) *Session { return s.lookup(id, true) }
+
+// Context endet auch ohne weitere HTTP-Aufrufe bei Ablauf oder Widerruf.
+func (v *Session) Context() context.Context { return v.ctx }
+
+func (s *Store) revokeLocked(id string) {
+	if v := s.m[id]; v != nil {
+		delete(s.m, id)
+		v.timer.Stop()
+		v.cancel()
+	}
+}
+
+func (s *Store) lookup(id string, touch bool) *Session {
 	if id == "" {
 		return nil
 	}
@@ -139,17 +179,19 @@ func (s *Store) Get(id string) *Session {
 	if v == nil {
 		return nil
 	}
-	if s.expired(v, now) || (v.Guest && now.After(v.GuestUntil)) {
-		delete(s.m, id)
+	if s.expired(v, now) {
+		s.revokeLocked(id)
 		return nil
 	}
-	v.lastSeen = now
+	if touch {
+		v.lastSeen = now
+	}
 	return v
 }
 
 func (s *Store) Delete(id string) {
 	s.mu.Lock()
-	delete(s.m, id)
+	s.revokeLocked(id)
 	s.mu.Unlock()
 }
 
@@ -158,7 +200,7 @@ func (s *Store) FromRequest(r *http.Request) *Session {
 	if err != nil {
 		return nil
 	}
-	return s.Get(c.Value)
+	return s.lookup(c.Value, false)
 }
 
 func SetCookie(w http.ResponseWriter, sess *Session) {
