@@ -105,8 +105,10 @@ go run ./cmd/oxygen-release keygen -out ~/geheim/remotelyOxygen-signing.key
 echo "Was ist neu …" > release/v0.2.1/NOTES.md
 OXYGEN_KEY_FILE=~/geheim/remotelyOxygen-signing.key scripts/release.sh sign 0.2.1   # oder beta
 git add release/v0.2.1 && git commit -m "Release 0.2.1" && git push
-git tag v0.2.1 && git push origin v0.2.1
 ```
+
+Der Push des signierten Manifests auf `main` startet den Release-Workflow; er legt Tag und Release selbst an.
+Alternativ einen Tag `v0.2.1` pushen oder den Workflow „Release“ von Hand mit der Version starten.
 
 GitHub Actions baut daraufhin bit-genau neu (Go 1.24.7, `-trimpath`, `-buildvcs=false`, leere Build-ID), prüft
 die Dateien gegen das signierte Manifest und veröffentlicht das Release. Stimmt auch nur ein Byte nicht,

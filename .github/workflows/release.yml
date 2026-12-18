@@ -1,4 +1,5 @@
-# Veröffentlicht ein Release, wenn ein Tag v* gepusht wird.
+# Veröffentlicht ein Release, wenn ein Tag v* gepusht wird oder auf main ein neues signiertes Manifest
+# unter release/v<version>/ ankommt (dann legt der Workflow den Tag selbst an).
 # Signiert wird NICHT hier: das Manifest wurde offline signiert und liegt in release/v<version>/.
 # Der Workflow baut die Programme bit-genau neu, prüft sie gegen die Signatur und lädt sie hoch.
 name: Release
@@ -6,6 +7,13 @@ name: Release
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    paths: ['release/v*/manifest.json.sig']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version ohne v, z. B. 0.2.0'
+        required: true
 
 permissions:
   contents: write
@@ -21,23 +29,40 @@ jobs:
         with:
           go-version: '1.24.7'
           cache: false
+      - name: Version bestimmen
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) V="${GITHUB_REF_NAME#v}" ;;
+            *) if [ -n "$INPUT_VERSION" ]; then V="$INPUT_VERSION"; else V="$(ls release | sed 's/^v//' | sort -V | tail -1)"; fi ;;
+          esac
+          echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || { echo "ungültige Version $V"; exit 1; }
+          test -f "release/v$V/manifest.json.sig" || { echo "kein signiertes Manifest für $V"; exit 1; }
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$V gibt es schon"; echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
       - name: Tests
+        if: steps.v.outputs.skip != '1'
         run: |
           test -z "$(gofmt -l .)"
           for os in linux windows; do GOOS=$os go vet ./...; done
           go test -count=1 ./...
       - name: Reproduzierbar bauen und gegen das signierte Manifest prüfen
-        run: |
-          V="${GITHUB_REF_NAME#v}"
-          sh scripts/release.sh verify "$V"
+        if: steps.v.outputs.skip != '1'
+        run: sh scripts/release.sh verify "${{ steps.v.outputs.version }}"
       - name: Release veröffentlichen
+        if: steps.v.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
         run: |
-          V="${GITHUB_REF_NAME#v}"
           PRE=""
           case "$V" in *-*) PRE="--prerelease";; esac
-          gh release create "$GITHUB_REF_NAME" $PRE \
+          gh release create "v$V" $PRE --target "$GITHUB_SHA" \
             --repo "$GITHUB_REPOSITORY" \
             --title "remotelyOxygen $V" \
             --notes-file "release/v$V/NOTES.md" \
