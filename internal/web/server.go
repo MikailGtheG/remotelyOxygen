@@ -65,6 +65,9 @@ type Server struct {
 	sampler  *sys.Sampler
 	streams  chan struct{}
 	bulk     chan struct{}
+	slotMu   sync.Mutex
+	slots    map[string]int // belegte Verbindungsplätze je Sitzung
+	lowSlots int            // belegte Plätze von Nicht-Admins (view, Gast)
 	admin    *admin.Handler
 	pf       *portfwd.Manager
 	alerts   *alerts.Engine
@@ -79,6 +82,7 @@ func New(o Options) *Server {
 		invites: newInviteStore(), notified: map[string]time.Time{}}
 	s.streams = make(chan struct{}, 16)
 	s.bulk = make(chan struct{}, 8)
+	s.slots = map[string]int{}
 	if o.Desktop != nil {
 		s.remote = remote.New(o.Desktop)
 	}
@@ -293,14 +297,13 @@ func (s *Server) require(role string, h handlerFunc) http.HandlerFunc {
 			pool = s.bulk
 		}
 		if pool != nil {
-			select {
-			case pool <- struct{}{}:
-				defer func() { <-pool }()
-			default:
+			release, ok := s.acquire(pool, sess, pool == s.streams)
+			if !ok {
 				w.Header().Set("Retry-After", "5")
 				http.Error(w, "Zu viele gleichzeitige Vorgänge", http.StatusTooManyRequests)
 				return
 			}
+			defer release()
 		}
 		h(w, r, sess)
 	}
@@ -361,6 +364,49 @@ func (s *Server) Handler() http.Handler {
 	// alles andere unter /api/ ist unbekannt (nicht an den Dateiserver weiterreichen)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	return recoverer(s.secure(mux))
+}
+
+// Grenzen für dauerhafte Verbindungen: höchstens slotsPerSession je Sitzung, und Nicht-Admins
+// zusammen höchstens lowSlotsMax. So kann kein Gast oder Nur-Ansehen-Benutzer Admins aussperren.
+const (
+	slotsPerSession = 4
+	lowSlotsMax     = 8
+)
+
+func (s *Server) acquire(pool chan struct{}, sess *auth.Session, stream bool) (func(), bool) {
+	low := sess.Role != config.RoleAdmin
+	if stream {
+		s.slotMu.Lock()
+		if s.slots[sess.ID] >= slotsPerSession || (low && s.lowSlots >= lowSlotsMax) {
+			s.slotMu.Unlock()
+			return nil, false
+		}
+		s.slots[sess.ID]++
+		if low {
+			s.lowSlots++
+		}
+		s.slotMu.Unlock()
+	}
+	unslot := func() {
+		if !stream {
+			return
+		}
+		s.slotMu.Lock()
+		if s.slots[sess.ID]--; s.slots[sess.ID] <= 0 {
+			delete(s.slots, sess.ID)
+		}
+		if low {
+			s.lowSlots--
+		}
+		s.slotMu.Unlock()
+	}
+	select {
+	case pool <- struct{}{}:
+		return func() { <-pool; unslot() }, true
+	default:
+		unslot()
+		return nil, false
+	}
 }
 
 var guestPaths = map[string]bool{"/api/activity": true, "/api/me": true, "/api/remote/stream": true, "/api/remote/input": true, "/auth/logout": true, "/api/sys/info": true}

@@ -1,47 +1,66 @@
-﻿; Inno Setup 6. Installation im Profil des aktuellen Benutzers.
+﻿; Grafisches Installationsprogramm für remotelyOxygen (Inno Setup 6).
+; Bauen: ISCC /DAppVer=0.2.1 deploy\windows\setup.iss  (erwartet dist\oxygen-setup.exe und die Agenten für amd64/arm64)
+;
+; Installiert wie install.ps1: Programm in "Programme", Daten in %ProgramData%\remotelyOxygen (nur SYSTEM,
+; Administratoren und der Benutzer), geplante Aufgabe "remotelyOxygen" mit höchsten Rechten bei Anmeldung.
+; Über genau diese Aufgabe startet das Update-System den Agenten nach einem Update neu.
+#ifndef AppVer
+  #define AppVer "0.0.0-dev"
+#endif
+
 [Setup]
-AppId=remotelyOxygen.User
+AppId={{6E0B7C35-3D52-4C1E-9F43-0A8E2B6D9C71}
 AppName=remotelyOxygen
-AppVersion=0.2.0-dev
-AppPublisher=remotelyOxygen
-DefaultDirName={localappdata}\Programs\remotelyOxygen
+AppVersion={#AppVer}
+AppVerName=remotelyOxygen {#AppVer}
+AppPublisher=Erarslan Technologies
+AppPublisherURL=https://github.com/MikailGtheG/remotelyOxygen
+DefaultDirName={autopf}\remotelyOxygen
 DefaultGroupName=remotelyOxygen
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
-DisableWelcomePage=no
 WizardStyle=modern
 OutputDir=..\..\dist
 OutputBaseFilename=remotelyOxygen-Setup
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\oxygen-agent.exe
+UninstallDisplayName=remotelyOxygen
 CloseApplications=no
 RestartApplications=no
-SetupLogging=no
+LicenseFile=..\..\LICENSE
+
 [Languages]
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+
 [Tasks]
-Name: "startup"; Description: "Agent bei meiner Windows-Anmeldung starten"; Flags: unchecked
-Name: "desktop"; Description: "Verknüpfung auf dem Desktop anlegen"; Flags: unchecked
+Name: "firewall"; Description: "Windows-Firewall nur für das freigegebene Netz öffnen"; Check: NetworkChosen
+Name: "desktop"; Description: "Verknüpfung zur Weboberfläche auf dem Desktop"; Flags: unchecked
+
 [Files]
 Source: "..\..\dist\oxygen-setup.exe"; Flags: dontcopy
+Source: "task.ps1"; Flags: dontcopy
+Source: "task.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\oxygen-agent-windows-amd64.exe"; DestDir: "{app}"; DestName: "oxygen-agent.exe"; Check: not IsArm64; Flags: ignoreversion
 Source: "..\..\dist\oxygen-agent-windows-arm64.exe"; DestDir: "{app}"; DestName: "oxygen-agent.exe"; Check: IsArm64; Flags: ignoreversion
+
 [Icons]
-Name: "{group}\Agent starten"; Filename: "{app}\oxygen-agent.exe"; Parameters: "-data ""{localappdata}\remotelyOxygen\Data"""
-Name: "{group}\Weboberfläche"; Filename: "https://127.0.0.1:{code:GetPort}/"
-Name: "{group}\Deinstallieren"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\remotelyOxygen"; Filename: "{app}\oxygen-agent.exe"; Parameters: "-data ""{localappdata}\remotelyOxygen\Data"""; Tasks: desktop
-Name: "{userstartup}\remotelyOxygen"; Filename: "{app}\oxygen-agent.exe"; Parameters: "-data ""{localappdata}\remotelyOxygen\Data"""; Tasks: startup
+Name: "{group}\remotelyOxygen-Weboberfläche"; Filename: "https://127.0.0.1:{code:GetPort}/"
+Name: "{autodesktop}\remotelyOxygen"; Filename: "https://127.0.0.1:{code:GetPort}/"; Tasks: desktop
+
 [Run]
-Filename: "{app}\oxygen-agent.exe"; Parameters: "-data ""{localappdata}\remotelyOxygen\Data"""; Description: "Agent jetzt starten"; Flags: nowait postinstall skipifsilent
-Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öffnen"; Flags: shellexec postinstall skipifsilent unchecked
+Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öffnen"; Flags: shellexec postinstall skipifsilent nowait runasoriginaluser
+
+[UninstallRun]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\task.ps1"" -Action Remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
+
 [Code]
 var
   Existing, Access: TInputOptionWizardPage;
   Config: TInputQueryWizardPage;
-  DataDir, InfoFile, Fingerprint: String;
+  DataDir, InfoFile, Fingerprint, AccountName, PostError: String;
   HasConfig: Boolean;
 
 function GetPort(Param: String): String;
@@ -54,29 +73,46 @@ begin
   Result := HasConfig and (Existing.Values[0] or Existing.Values[1]);
 end;
 
+function NetworkChosen: Boolean;
+begin
+  Result := (not KeepConfig) and Access.Values[1];
+end;
+
+function NetValue: String;
+begin
+  if NetworkChosen then Result := Trim(Config.Values[1]) else Result := '';
+end;
+
 procedure InitializeWizard;
 begin
-  DataDir := ExpandConstant('{localappdata}\remotelyOxygen\Data');
+  DataDir := ExpandConstant('{commonappdata}\remotelyOxygen');
   InfoFile := ExpandConstant('{tmp}\setup-result.ini');
   HasConfig := FileExists(DataDir + '\config.json');
+  AccountName := GetEnv('USERDOMAIN') + '\' + GetUserNameString;
   ExtractTemporaryFile('oxygen-setup.exe');
-  Existing := CreateInputOptionPage(wpSelectDir, 'Vorhandene Installation', 'Konfiguration im Benutzerprofil gefunden',
-    'Schließen Sie den laufenden Agenten. Zertifikat und Anmelderegeln bleiben erhalten.', True, False);
-  Existing.Add('Einstellungen beibehalten');
+  ExtractTemporaryFile('task.ps1');
+
+  Existing := CreateInputOptionPage(wpSelectDir, 'Vorhandene Installation', 'Es gibt bereits eine Konfiguration',
+    'Zertifikat, Anmelderegeln und alle übrigen Einstellungen bleiben in beiden Fällen erhalten. ' +
+    'Ein laufender Agent wird vor dem Austausch beendet und danach neu gestartet.', True, False);
+  Existing.Add('Einstellungen beibehalten (Port, Netz, Uploadlimit, Protokolle)');
   Existing.Add('Nur das Uploadlimit aufheben, übrige Einstellungen behalten');
-  Existing.Add('Netzwerk, Uploadlimit und Protokollaufbewahrung neu festlegen');
+  Existing.Add('Port, Netz, Uploadlimit und Protokollaufbewahrung neu festlegen');
   Existing.SelectedValueIndex := 0;
-  Access := CreateInputOptionPage(Existing.ID, 'Zugriff auf diesen Computer', 'Wer darf die Anmeldung erreichen?',
-    'Die Erstanmeldung erfolgt mit einem Windows-Administratorkonto. Der Agent läuft mit Ihren Benutzerrechten. Bei einer Fernverbindung erscheint ein Hinweis.', True, False);
-  Access.Add('Nur dieser Computer (empfohlen für den ersten Test)');
+
+  Access := CreateInputOptionPage(Existing.ID, 'Zugriff auf diesen Computer', 'Wer darf die Anmeldeseite erreichen?',
+    'Anmelden können Konten der Gruppe Administratoren dieses Computers. Der Agent läuft für ' + AccountName +
+    ' mit höchsten Rechten. Bei jeder Fernverbindung erscheint ein Hinweis auf dem Bildschirm.', True, False);
+  Access.Add('Nur dieser Computer');
   Access.Add('Dieser Computer und eine bestimmte IP-Adresse oder ein Netz');
   Access.SelectedValueIndex := 0;
-  Config := CreateInputQueryPage(Access.ID, 'Verbindung und Protokolle', 'HTTPS, Dateiübertragung und Audit',
-    'Für Netzwerkzugriff z. B. 192.168.1.25 oder 192.168.1.0/24 eingeben. Die Windows-Firewall bleibt unverändert.');
-  Config.Add('HTTPS-Port (1 bis 65535)', False);
-  Config.Add('Zugelassene IP-Adresse oder CIDR-Netz', False);
-  Config.Add('Maximale Dateigröße in MiB (0 = unbegrenzt)', False);
-  Config.Add('Protokolle aufbewahren in Tagen (0 = unbegrenzt)', False);
+
+  Config := CreateInputQueryPage(Access.ID, 'Port und Grenzen', 'HTTPS-Port, Dateiübertragung und Protokolle',
+    'Netz z. B. 192.168.1.25 oder 192.168.1.0/24. Der Port muss frei sein; er wird vor der Installation geprüft.');
+  Config.Add('HTTPS-Port (1 bis 65535):', False);
+  Config.Add('Zugelassene IP-Adresse oder Netz (CIDR):', False);
+  Config.Add('Maximale Dateigröße beim Hochladen in MiB (0 = unbegrenzt):', False);
+  Config.Add('Protokolle aufbewahren in Tagen (0 = unbegrenzt):', False);
   Config.Values[0] := '2000';
   Config.Values[2] := '0';
   Config.Values[3] := '90';
@@ -94,10 +130,16 @@ begin
     Config.Edits[1].Enabled := Access.Values[1];
     if not Access.Values[1] then Config.Values[1] := '';
   end;
-  if PageID = wpFinished then
-    WizardForm.FinishedLabel.Caption := 'HTTPS-Port ' + GetPort('') + '. Prüfen Sie beim ersten Öffnen den SHA-256-Fingerabdruck des TLS-Zertifikats:' + #13#10 + #13#10 + Fingerprint;
+  if PageID = wpFinished then begin
+    if PostError <> '' then
+      WizardForm.FinishedLabel.Caption := 'Die Dateien sind installiert, aber die Einrichtung ist nicht vollständig:' + #13#10 + PostError
+    else
+      WizardForm.FinishedLabel.Caption := 'remotelyOxygen läuft unter https://127.0.0.1:' + GetPort('') + '/' + #13#10 + #13#10 +
+        'Vergleichen Sie beim ersten Öffnen den SHA-256-Fingerabdruck des Zertifikats:' + #13#10 + Fingerprint;
+  end;
 end;
 
+// Konfigurationshelfer: prüft (CheckOnly) oder schreibt config.json und Zertifikat.
 function ConfigureAgent(CheckOnly: Boolean): String;
 var
   Args, Net: String;
@@ -111,25 +153,37 @@ begin
     if Existing.Values[1] then Args := Args + ' -unlimited';
   end
   else begin
-    Net := '';
-    if Access.Values[1] then begin
-      Net := Trim(Config.Values[1]);
-      if Net = '' then begin Result := 'Bitte das zugelassene Netz angeben.'; Exit; end;
-      for I := 1 to Length(Net) do
-        if Pos(Net[I], '0123456789abcdefABCDEF.:/') = 0 then begin Result := 'Ungültige IP-Adresse.'; Exit; end;
-    end;
-    Args := Args + ' -port=' + IntToStr(StrToIntDef(Config.Values[0], -1)) +
-      ' -upload=' + IntToStr(StrToIntDef(Config.Values[2], -1)) +
-      ' -days=' + IntToStr(StrToIntDef(Config.Values[3], -1)) + ' -network=' + Net;
+    Net := NetValue;
+    if NetworkChosen and (Net = '') then begin Result := 'Bitte die zugelassene IP-Adresse oder das Netz angeben.'; Exit; end;
+    for I := 1 to Length(Net) do
+      if Pos(Net[I], '0123456789abcdefABCDEF.:/') = 0 then begin Result := 'Ungültige IP-Adresse oder ungültiges Netz.'; Exit; end;
+    Args := Args + ' -port=' + IntToStr(StrToIntDef(Trim(Config.Values[0]), -1)) +
+      ' -upload=' + IntToStr(StrToIntDef(Trim(Config.Values[2]), -1)) +
+      ' -days=' + IntToStr(StrToIntDef(Trim(Config.Values[3]), -1));
+    if Net <> '' then Args := Args + ' -network=' + Net;
   end;
   if CheckOnly then Args := Args + ' -check';
   DeleteFile(InfoFile);
   if not Exec(ExpandConstant('{tmp}\oxygen-setup.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code) then
-    Result := 'Konfigurationsprüfung konnte nicht gestartet werden.'
+    Result := 'Der Konfigurationshelfer konnte nicht gestartet werden.'
   else if Code <> 0 then begin
-    Result := 'Einstellungen ungültig. Bitte Eingaben und Port prüfen.';
+    Result := 'Einstellungen ungültig. Bitte Port und Eingaben prüfen.';
     if LoadStringFromFile(InfoFile, Detail) then Result := UTF8Decode(Detail);
   end;
+end;
+
+// Hilfsskript task.ps1 (feste Datei, Werte nur als geprüfte Parameter).
+function RunTask(Script, Args: String): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '" ' + Args,
+      '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := 'PowerShell konnte nicht gestartet werden.'
+  else if Code <> 0 then
+    Result := 'Einrichtungsschritt "' + Args + '" fehlgeschlagen (Code ' + IntToStr(Code) + ').';
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -147,15 +201,31 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := ConfigureAgent(True);
+  if Result = '' then
+    Result := RunTask(ExpandConstant('{tmp}\task.ps1'), '-Action Stop');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Problem: String;
+  Args: String;
 begin
-  if CurStep = ssInstall then begin
-    Problem := ConfigureAgent(False);
-    if Problem <> '' then RaiseException(Problem);
+  if CurStep <> ssPostInstall then Exit;
+  PostError := RunTask(ExpandConstant('{app}\task.ps1'), '-Action Prepare -Data "' + DataDir + '" -User "' + AccountName + '"');
+  if PostError = '' then begin
+    PostError := ConfigureAgent(False);
     Fingerprint := GetIniString('Setup', 'Fingerprint', '', InfoFile);
+  end;
+  if PostError = '' then begin
+    Args := '-Action Register -Bin "' + ExpandConstant('{app}\oxygen-agent.exe') + '" -Data "' + DataDir +
+      '" -User "' + AccountName + '" -Port ' + GetPort('');
+    if KeepConfig then
+      Args := Args + ' -KeepFirewall'
+    else if WizardIsTaskSelected('firewall') and (NetValue <> '') then
+      Args := Args + ' -Firewall ' + NetValue;
+    PostError := RunTask(ExpandConstant('{app}\task.ps1'), Args);
+  end;
+  if PostError <> '' then begin
+    Log(PostError);
+    if not WizardSilent then MsgBox(PostError, mbError, MB_OK);
   end;
 end;

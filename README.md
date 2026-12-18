@@ -50,17 +50,34 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 
 ## Installation
 
-### Windows
+### Windows (grafischer Installer)
 
-1. Im erfolgreichen GitHub-Actions-Lauf **Windows-Setup** das Artefakt **remotelyOxygen-Windows-Setup** herunterladen und entpacken. Den SHA-256-Wert der EXE mit dem Wert im Build-Protokoll abgleichen. Dieser Testbuild hat keine Authenticode-Signatur.
-2. **remotelyOxygen-Setup.exe** im eigenen Benutzerkonto öffnen. Der Assistent wählt x64 oder ARM64 aus. Für die Installation ist kein PowerShell-Skript erforderlich.
-3. Zielordner und Zugriff wählen. Standardmäßig ist die Anmeldung nur auf diesem PC erreichbar. Für Netzwerkzugriff die zugelassene Quell-IP oder ein CIDR-Netz angeben. Lokaler Zugriff bleibt möglich. Die Windows-Firewall wird nicht verändert.
-4. Einen freien HTTPS-Port wählen (Standard 2000). Die Dateigröße ist standardmäßig unbegrenzt. Optionales Uploadlimit, Aufbewahrung der Audit-Einträge und optionalen Start bei Anmeldung festlegen.
-5. Agent starten, im Browser beispielsweise `https://127.0.0.1:2000` öffnen und vor der Anmeldung den SHA-256-Fingerabdruck des TLS-Zertifikats mit der Abschlussseite vergleichen. Bei der Erstinstallation ist die Windows-Gruppe **Administratoren** zugelassen. Bei Fernzugriff zeigt der Agent einen lokalen Hinweis.
+1. Aus den [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) **remotelyOxygen-Setup.exe** laden und den SHA-256-Wert mit `remotelyOxygen-Setup.exe.sha256` vergleichen (`Get-FileHash .\remotelyOxygen-Setup.exe`). Das Setup enthält genau die Programme, die gegen das signierte `manifest.json` geprüft wurden. Eine Authenticode-Signatur hat es noch nicht, deshalb warnt SmartScreen beim ersten Start.
+2. Setup starten und die Administratorabfrage bestätigen. Es wählt automatisch x64 oder ARM64.
+3. **Zugriff:** „Nur dieser Computer“ (Standard) oder zusätzlich eine IP-Adresse bzw. ein Netz wie `192.168.1.0/24`. Auf Wunsch öffnet das Setup die Windows-Firewall nur für dieses Netz.
+4. **Port und Grenzen:** HTTPS-Port frei wählbar (Standard 2000, wird vor der Installation auf Belegung geprüft), optionales Uploadlimit (0 = unbegrenzt, Standard bei Erstinstallation), Aufbewahrung des Audit-Protokolls.
+5. Auf der Abschlussseite stehen Adresse und SHA-256-Fingerabdruck des Zertifikats. Beim ersten Öffnen im Browser vergleichen, dann mit einem Konto der Gruppe **Administratoren** anmelden.
 
-Die EXE installiert für den aktuellen Benutzer. Das sichtbare Agentenfenster bleibt während des Betriebs geöffnet. Die Rechte des Agenten entsprechen diesem Benutzerkonto. Der Agent läuft nicht als Windows-Dienst. Automatische Updates sind bei Entwicklungsbuilds deaktiviert.
+Was das Setup einrichtet:
 
-Zum Ändern den Agenten beenden und das Setup erneut öffnen. Die Voreinstellung übernimmt die vorhandene Konfiguration. Mit **Nur das Uploadlimit aufheben** bleibt die übrige Konfiguration intakt. Die dritte Auswahl ersetzt Port, Netzwerkfreigabe, Uploadlimit und Aufbewahrung und schaltet Verbindungshinweise ein. Zertifikate und Anmelderegeln bleiben erhalten. Die Deinstallation über Windows entfernt das Programm. Konfiguration, Schlüssel und Protokolle bleiben in `%LOCALAPPDATA%\remotelyOxygen\Data`. Das bisherige systemweite Setup in `%ProgramData%` wird nicht migriert. Vorhandene Installationen nicht parallel auf demselben Port betreiben.
+| | |
+|---|---|
+| Programm | `C:\Program Files\remotelyOxygen\oxygen-agent.exe` |
+| Daten | `C:\ProgramData\remotelyOxygen` (Konfiguration, Zertifikat, Audit-Log) – nur SYSTEM, Administratoren und der installierende Benutzer, gesetzt bevor der Schlüssel entsteht |
+| Start | geplante Aufgabe `remotelyOxygen`: bei Anmeldung des Benutzers, höchste Rechte, Neustart bei Absturz. Darüber startet sich der Agent auch nach Updates neu. |
+| Firewall | nur auf Wunsch, nur für den Port, nur für `oxygen-agent.exe`, nur für das freigegebene Netz |
+
+**Port oder Netz ändern:** Setup erneut starten und „neu festlegen“ wählen. Der laufende Agent wird beendet, Zertifikat und Anmelderegeln bleiben, danach startet er neu. „Beibehalten“ aktualisiert nur das Programm. Mit „Nur das Uploadlimit aufheben“ bleiben alle anderen Einstellungen erhalten.
+**Deinstallieren** (Windows-Einstellungen → Apps) entfernt Programm, Aufgabe und Firewall-Regel. Die Daten in `C:\ProgramData\remotelyOxygen` bleiben, damit eine Neuinstallation Zertifikat und Einstellungen wiederfindet.
+
+Ohne Oberfläche, z. B. für Softwareverteilung: `remotelyOxygen-Setup.exe /VERYSILENT` (nur lokaler Zugriff, Port 2000, bei vorhandener Konfiguration bleibt sie unverändert) oder das Skript:
+
+```powershell
+# PowerShell als Administrator, im Ordner mit oxygen-agent-windows-amd64.exe und install.ps1:
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Port 2000
+```
+
+Der Agent läuft im Kontext des angemeldeten Benutzers. Sperrbildschirm und UAC-Dialoge sind erst mit dem Windows-Dienst aus Phase 2b bedienbar.
 
 ### Linux
 
@@ -82,7 +99,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now oxygen-agent
 | `windows_auth` | `false` schaltet die Windows-Anmeldung ab (nur SSO) |
 | `allow` | IP-Allowlist (CIDR), leer = alle |
 | `cert_file`, `key_file` | eigenes Zertifikat statt des selbst erzeugten |
-| `upload_max_mb` | Maximale Dateigröße in MiB einschließlich vorhandener Daten beim Fortsetzen. 0 oder fehlender Eintrag bedeutet unbegrenzt. |
+| `upload_max_mb` | maximale Größe in MiB, 0 oder fehlender Eintrag bedeutet unbegrenzt |
 
 Unbekannte Schlüssel führen zu einem Startfehler. So bleibt ein Tippfehler in einer Sicherheitseinstellung nicht unbemerkt.
 
