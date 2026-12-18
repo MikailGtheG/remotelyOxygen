@@ -153,7 +153,8 @@ function remoteSettingsView(main) {
 }
 function advancedView(main) {
   generalSettings(main, 'Erweiterte Optionen', 'Grenzen und Sonderfunktionen', (s) => [
-    field('upload_max_mb', input(String(s.upload_max_mb || 4096), { type: 'number', min: '1', max: '1048576' }), Number, 'Größte Datei beim Hochladen (MB)', 'Standard 4096 MB')]);
+    field('upload_max_mb', input(s.upload_max_mb ? String(s.upload_max_mb) : '', { type: 'number', min: '0', max: '1048576', placeholder: 'unbegrenzt' }),
+      (v) => Math.max(0, Math.trunc(Number(v) || 0)), 'Größte Datei beim Hochladen (MB)', 'Leer oder 0 = unbegrenzt (Standard)')]);
 }
 
 // ------------------------------------------------------------------ Updates
