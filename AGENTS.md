@@ -54,6 +54,8 @@ remotelyOxygen ist eine quelloffene Neuentwicklung von RemotelyAnywhere (AGPL-3.
 ```
 cmd/oxygen-agent/     Einstieg des Agenten (Flags, Start, Update-Boot)
 cmd/oxygen-release/   Release-Werkzeug: keygen, manifest, sign, verify, mirror
+cmd/oxygen-setup/     Konfigurationshelfer des grafischen Windows-Installers (Port, Netz, Grenzen)
+deploy/windows/       setup.iss (Inno Setup), task.ps1 (Aufgabe/Rechte/Firewall), install.ps1 (ohne Oberfläche)
 internal/web/         HTTP-Server, Anmeldung, Rollen, CSRF/Origin, alle /api-Routen
 internal/auth/        Sitzungen, Drosselung/Sperre, Windows-Login, OIDC
 internal/admin/       System-Verwaltung hinter dem Interface admin.System (Windows, Linux, Fake)
