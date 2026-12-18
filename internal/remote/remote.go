@@ -46,6 +46,11 @@ var crcTable = crc32.MakeTable(crc32.Castagnoli)
 // alle 2 s wiederholt.
 func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	monitor, valid := rm.Select(q.Get("monitor"))
+	if !valid {
+		http.Error(w, "Bildschirm nicht verfügbar", http.StatusConflict)
+		return
+	}
 	fps := intParam(q.Get("fps"), 15, 1, 30)
 	quality := intParam(q.Get("q"), 70, 20, 95)
 	pct := intParam(q.Get("scale"), 100, 25, 100)
@@ -79,6 +84,15 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request) {
 		img, _, err := rm.cap.Get(interval / 2)
 		if err != nil || img == nil {
 			continue
+		}
+		if monitor.ID != "" {
+			if _, ok := rm.Select(monitor.ID); !ok {
+				return
+			}
+			img = monitor.crop(img)
+			if img == nil {
+				return
+			}
 		}
 		sum := crc32.Checksum(img.Pix, crcTable)
 		changed := sum != lastSum
@@ -121,7 +135,7 @@ type inputMsg struct {
 
 // Input verarbeitet Eingaben über eine bereits geprüfte WebSocket-Verbindung.
 // viewOnly: nur Bild, keine Eingaben (Rolle "view").
-func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool) {
+func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, monitor Monitor) {
 	info, _ := json.Marshal(map[string]any{"t": "hi", "screens": rm.Info(), "viewOnly": viewOnly})
 	_ = ws.WriteText(string(info))
 
@@ -160,10 +174,19 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool) {
 			release()
 			continue
 		}
+		if monitor.ID != "" {
+			if _, ok := rm.Select(monitor.ID); !ok {
+				return
+			}
+		}
 		rm.inMu.Lock()
 		switch m.T {
 		case "m":
-			rm.move(m)
+			if monitor.ID == "" {
+				rm.move(m)
+			} else {
+				rm.d.MouseMove(monitor.point(m.X, m.Y, m.Iw, m.Ih))
+			}
 		case "d", "u":
 			if m.B >= 0 && m.B <= 2 {
 				down := m.T == "d"

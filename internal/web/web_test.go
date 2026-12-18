@@ -461,3 +461,18 @@ func TestBusyTransferPoolAllowsLogout(t *testing.T) {
 		t.Fatalf("logout blocked: %d", r.StatusCode)
 	}
 }
+
+func TestMonitorAccess(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	if r := c.req("GET", "/api/remote/monitors", "", "", false); r.StatusCode != 401 {
+		t.Fatal("Monitorliste ohne Anmeldung")
+	}
+	c.login(t, "gast", "gast-123")
+	if r := c.req("GET", "/api/remote/monitors", "", "", false); r.StatusCode != 200 {
+		t.Fatal("Monitorliste für Betrachter nicht verfügbar")
+	}
+	if r := c.req("GET", "/api/remote/stream?monitor=unbekannt", "", "", false); r.StatusCode != 409 {
+		t.Fatal("Unbekannter Monitor muss abgewiesen werden")
+	}
+}

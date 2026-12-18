@@ -218,6 +218,14 @@ func (s *Server) handleTerm(w http.ResponseWriter, r *http.Request, sess *auth.S
 		"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
 
+func (s *Server) handleMonitors(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
+	if s.remote == nil {
+		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, s.remote.Monitors())
+}
+
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	if s.remote == nil || r.Method != http.MethodGet {
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
@@ -255,6 +263,11 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
+	monitor, ok := s.remote.Select(r.URL.Query().Get("monitor"))
+	if !ok {
+		http.Error(w, "Bildschirm nicht verfügbar", http.StatusConflict)
+		return
+	}
 	ws, err := wsock.Upgrade(w, r.WithContext(sess.Context()))
 	if err != nil {
 		return
@@ -270,7 +283,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()
-	s.remote.Input(ws, viewOnly)
+	s.remote.Input(ws, viewOnly, monitor)
 	s.o.Audit.Write("remote.end", sess.Name, ip, map[string]string{"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
 
