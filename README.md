@@ -48,6 +48,10 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 | **4** | `oxygen-server`: zentraler Server, Agents verbinden sich ausgehend, Geräteübersicht, Gruppen, zentrale Update-Steuerung |
 | **5** | MSI-Installer, externes Sicherheitsaudit |
 
+## Zentrales Geräteinventar
+
+Der optionale [Inventarserver](docs/INVENTAR.md) zeigt registrierte Geräte nach Gruppe, Plattform, letzter Meldung und Versionsstand. Geräte und Leser verwenden getrennte TLS-Clientzertifikate. Zielversionen werden mit signierten Manifesten verglichen. Installation und Fernzugriff bleiben getrennt.
+
 ## Installation
 
 ### Windows (grafischer Installer)

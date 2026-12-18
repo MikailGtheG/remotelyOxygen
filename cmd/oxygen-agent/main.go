@@ -22,6 +22,7 @@ import (
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
 	"github.com/MikailGtheG/remotelyOxygen/internal/config"
 	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
+	"github.com/MikailGtheG/remotelyOxygen/internal/inventory"
 	"github.com/MikailGtheG/remotelyOxygen/internal/update"
 	"github.com/MikailGtheG/remotelyOxygen/internal/web"
 )
@@ -45,6 +46,7 @@ func main() {
 	}
 	dataDir := flag.String("data", config.DefaultDir(), "Verzeichnis für Konfiguration, Zertifikat und Logs")
 	listen := flag.String("listen", "", "Adresse, z. B. :2000 (überschreibt config.json)")
+	inventoryFile := flag.String("inventory", "", "Optionale mTLS-Konfiguration für Versionsmeldungen")
 	initOnly := flag.Bool("init", false, "Konfiguration und Zertifikat anlegen, Fingerabdruck ausgeben, beenden")
 	showVersion := flag.Bool("version", false, "Version anzeigen")
 	flag.Parse()
@@ -149,6 +151,11 @@ func main() {
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		log.Fatalf("Port %s: %v", cfg.Listen, err)
+	}
+	if *inventoryFile != "" {
+		if err := inventory.Start(context.Background(), *inventoryFile, inventory.Report{Version: version, Platform: update.Platform()}); err != nil {
+			log.Printf("Inventarmeldungen deaktiviert: %v", err)
+		}
 	}
 	log.Printf("remotelyOxygen %s auf https://%s – Zertifikat SHA-256 %s", version, cfg.Listen, fp)
 	log.Fatal(srv.ServeTLS(ln, "", ""))
