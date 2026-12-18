@@ -280,9 +280,9 @@ def main():
 
             # ---------------- Prozesse
             page.goto(URL + "/#/procs")
-            page.fill("input.tc-f", "oxy-test")
+            page.fill("input.tc-f", os.path.basename(BIN)[:15])
             time.sleep(1.2)
-            check(page.locator("tbody tr", has_text="oxy-test").count() >= 1, "Prozessliste mit Filter")
+            check(page.locator("tbody tr", has_text=os.path.basename(BIN)[:15]).count() >= 1, "Prozessliste mit Filter")
             wait_js("[...document.querySelectorAll('img.pi')].some(i => i.complete && i.naturalWidth === 16)")
             check(True, "Prozess-Icons wie RA geladen")
 
