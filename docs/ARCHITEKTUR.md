@@ -98,7 +98,7 @@ docs/                 Architektur, Sicherheit
 Angemeldete Benutzer mit Rolle view oder admin können über GET `/api/remote/monitors` die Anordnung abrufen. Beispiel für einen links neben dem Hauptbildschirm stehenden Monitor im virtuellen Desktop:
 
 ```json
-[{"id":"1280-0-1920x1080","x":1280,"y":0,"width":1920,"height":1080,"primary":true},{"id":"0-0-1280x1024","x":0,"y":0,"width":1280,"height":1024,"primary":false}]
+[{"id":"1280-0-1920x1080-9ed9fa1a23a1755b8b139cd1","x":1280,"y":0,"width":1920,"height":1080,"primary":true},{"id":"0-0-1280x1024-9ed9fa1a23a1755b8b139cd1","x":0,"y":0,"width":1280,"height":1024,"primary":false}]
 ```
 
-Die zurückgegebene ID als Parameter `monitor` sowohl an GET `/api/remote/stream` als auch beim WebSocket-Handshake `/api/remote/input` übergeben. Bildkoordinaten relativ zum gewählten Ausschnitt senden. Ohne Parameter bleibt der virtuelle Desktop ausgewählt. Bei HTTP 409 oder einem Wechsel der Geometrie die Liste neu laden. Die Auswahl ist eine Ansicht und keine Berechtigungsgrenze. Einladungen erhalten keinen neuen Zugriff auf die Inventarliste.
+Die ID ist ein undurchsichtiger Wert für die aktuelle Anordnung. Sie enthält keine Hardwarekennung. Bei unveränderter Geometrie lässt sich ein Austausch gleich großer Geräte nicht erkennen. Die zurückgegebene ID als Parameter `monitor` sowohl an GET `/api/remote/stream` als auch beim WebSocket-Handshake `/api/remote/input` übergeben. Bildkoordinaten relativ zum gewählten Ausschnitt senden. Ohne Parameter bleibt der virtuelle Desktop ausgewählt. Bei HTTP 409 oder einem Wechsel der Geometrie die Liste neu laden. Die Auswahl ist eine Ansicht und keine Berechtigungsgrenze. Einladungen erhalten keinen neuen Zugriff auf die Inventarliste.

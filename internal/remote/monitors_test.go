@@ -42,3 +42,17 @@ func TestDisplays(t *testing.T) {
 		t.Fatal("Geänderte Geometrie nicht erkannt")
 	}
 }
+
+func TestLayoutChangeInvalidatesSelection(t *testing.T) {
+	d := &testLayout{rects: []image.Rectangle{image.Rect(0, 0, 8, 6), image.Rect(8, 0, 12, 6)}}
+	rm := New(d)
+	id := rm.Monitors()[0].ID
+	d.rects[0], d.rects[1] = d.rects[1], d.rects[0]
+	if _, ok := rm.Select(id); !ok {
+		t.Fatal("Geänderte Abfragereihenfolge hat die Auswahl verworfen")
+	}
+	d.rects[0] = image.Rect(8, 1, 12, 6)
+	if _, ok := rm.Select(id); ok {
+		t.Fatal("Alte Auswahl bei geänderter Anordnung akzeptiert")
+	}
+}
