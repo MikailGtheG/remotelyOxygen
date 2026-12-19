@@ -7,6 +7,9 @@ Set-Location (Join-Path $PSScriptRoot '..')
 foreach ($f in 'oxygen-setup.exe', 'oxygen-agent-windows-amd64.exe', 'oxygen-agent-windows-arm64.exe', 'oxygen-helper-windows-amd64.exe', 'oxygen-helper-windows-arm64.exe') {
     if (-not (Test-Path "dist/$f")) { throw "dist/$f fehlt" }
 }
+foreach ($d in 'vdd-x64', 'vdd-arm64') {
+    if (-not (Test-Path "dist/$d/MttVDD.inf")) { throw "dist/$d fehlt – zuerst scripts/fetch-vdd.ps1 ausführen" }
+}
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 if (-not (Test-Path $iscc)) {
     choco install innosetup -y --no-progress | Out-Null

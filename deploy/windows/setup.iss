@@ -38,6 +38,7 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 [Tasks]
 Name: "firewall"; Description: "Windows-Firewall für private und Domänennetze öffnen (alle Quelladressen)"; Check: CanSetFirewall
 Name: "desktop"; Description: "Verknüpfung zur Weboberfläche auf dem Desktop"; Flags: unchecked
+Name: "vdd"; Description: "Virtuellen Monitor bereitstellen (Fernsteuerung ohne angeschlossenen Monitor, unsichtbarer Zusatzmonitor)"; Flags: unchecked
 Name: "helper"; Description: "Oxygen-Helfer bei der Anmeldung starten (Dateitransfer: alle Laufwerke dieses PCs, wie das RA-Steuerelement)"; Flags: unchecked
 
 [Files]
@@ -49,6 +50,11 @@ Source: "..\..\dist\oxygen-agent-windows-arm64.exe"; DestDir: "{app}"; DestName:
 ; Helfer liegt immer bei: der Agent bietet ihn Admins in der Weboberfläche zum Herunterladen an
 Source: "..\..\dist\oxygen-helper-windows-amd64.exe"; DestDir: "{app}"; DestName: "oxygen-helper.exe"; Check: not IsArm64; Flags: ignoreversion
 Source: "..\..\dist\oxygen-helper-windows-arm64.exe"; DestDir: "{app}"; DestName: "oxygen-helper.exe"; Check: IsArm64; Flags: ignoreversion
+; Virtueller Monitor: Virtual Display Driver (MIT, signiert), aus dem offiziellen Release geprüft übernommen
+Source: "..\..\dist\vdd-x64\*"; DestDir: "{app}\vdd"; Check: not IsArm64; Tasks: vdd; Flags: ignoreversion
+Source: "..\..\dist\vdd-arm64\*"; DestDir: "{app}\vdd"; Check: IsArm64; Tasks: vdd; Flags: ignoreversion
+Source: "vdd\vdd_settings.xml"; DestDir: "{app}\vdd"; Tasks: vdd; Flags: ignoreversion
+Source: "vdd\LICENSE-VirtualDisplayDriver.txt"; DestDir: "{app}\vdd"; Tasks: vdd; Flags: ignoreversion
 
 [Registry]
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "remotelyOxygen-Helfer"; ValueData: """{app}\oxygen-helper.exe"""; Flags: uninsdeletevalue; Tasks: helper
@@ -64,12 +70,13 @@ Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öff
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM oxygen-helper.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopHelper"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\task.ps1"" -Action Remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\task.ps1"" -Action VddRemove -Bin ""{app}\oxygen-agent.exe"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveVdd"
 
 [Code]
 var
   Existing: TInputOptionWizardPage;
   Config: TInputQueryWizardPage;
-  DataDir, InfoFile, Fingerprint, AccountName, PostError, EffectivePort, NetParam: String;
+  DataDir, InfoFile, Fingerprint, AccountName, PostError, EffectivePort, NetParam, Hint: String;
   HasConfig: Boolean;
 
 // ---------------------------------------------------------------- Parameter für die automatische Verteilung
@@ -292,7 +299,7 @@ begin
   Path := Trim(ExpandConstant('{param:RESULT|}'));
   if Path = '' then Exit;
   SaveStringToFile(Path, '[remotelyOxygen]' + #13#10 + 'Computer=' + GetComputerNameString + #13#10 +
-    'Port=' + EffectivePort + #13#10 + 'Fingerprint=' + Fingerprint + #13#10 + 'Fehler=' + PostError + #13#10, False);
+    'Port=' + EffectivePort + #13#10 + 'Fingerprint=' + Fingerprint + #13#10 + 'Fehler=' + PostError + #13#10 + 'Hinweis=' + Hint + #13#10, False);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -307,6 +314,16 @@ begin
     if (PostError = '') and (GetIniString('Setup', 'Port', '', InfoFile) <> EffectivePort) then
       PostError := 'Der gespeicherte HTTPS-Port hat sich während der Installation geändert.';
     Fingerprint := GetIniString('Setup', 'Fingerprint', '', InfoFile);
+  end;
+  // Virtueller Monitor vor dem Start des Agenten: Ein Fehler hier verhindert die Installation nicht.
+  if (PostError = '') and WizardIsTaskSelected('vdd') then begin
+    Hint := RunTask(ExpandConstant('{app}\task.ps1'), '-Action VddInstall -Bin "' + ExpandConstant('{app}\oxygen-agent.exe') +
+      '" -Vdd "' + ExpandConstant('{app}\vdd') + '"');
+    if Hint <> '' then begin
+      Hint := 'Virtueller Monitor nicht installiert: ' + Hint;
+      Log(Hint);
+      if not WizardSilent then MsgBox(Hint + #13#10 + 'remotelyOxygen funktioniert trotzdem; nur ohne virtuellen Monitor.', mbInformation, MB_OK);
+    end;
   end;
   if PostError = '' then begin
     Args := '-Action Register -Bin "' + ExpandConstant('{app}\oxygen-agent.exe') + '" -Data "' + DataDir +

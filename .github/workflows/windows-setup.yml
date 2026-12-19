@@ -5,7 +5,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: ['deploy/windows/**', 'cmd/oxygen-setup/**', 'scripts/setup.ps1', '.github/workflows/windows-setup.yml']
+    paths: ['deploy/windows/**', 'cmd/oxygen-setup/**', 'scripts/setup.ps1', 'scripts/fetch-vdd.ps1', 'internal/vdisplay/**', 'cmd/oxygen-helper/**', '.github/workflows/windows-setup.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +50,8 @@ jobs:
             if ($LASTEXITCODE) { exit 1 }
           }
           Remove-Item Env:GOARCH
+          pwsh scripts/fetch-vdd.ps1
+          if ($LASTEXITCODE) { exit 1 }
           pwsh scripts/setup.ps1 -Version 0.0.0-dev
       - name: Installieren, erneut installieren, deinstallieren
         run: |
@@ -115,6 +117,28 @@ jobs:
           Start-Sleep 2
           if ($proc.ExitCode -or (Test-Path "$app\oxygen-agent.exe") -or !(Test-Path $cfg)) { throw 'Fehler beim Entfernen' }
           if (Get-ScheduledTask -TaskName remotelyOxygen -ErrorAction SilentlyContinue) { throw 'Geplante Aufgabe nicht entfernt' }
+      # Treiberinstallation hängt von der Runner-VM ab: Ergebnis wird gemeldet, blockiert aber nicht
+      - name: Virtueller Monitor installieren und entfernen
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = "$env:ProgramFiles\remotelyOxygen"
+          $ini = "$env:RUNNER_TEMP\vdd.ini"
+          $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=vdd /RESULT=`"$ini`" /LOG=`"$env:RUNNER_TEMP\vdd.log`"" -PassThru -Wait
+          Get-Content $ini
+          if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\vdd.log" -Tail 40; throw "Setup: $($p.ExitCode)" }
+          $dev = Get-PnpDevice -HardwareID 'Root\MttVDD' -ErrorAction SilentlyContinue
+          $dev | Format-List FriendlyName, Status, Problem, InstanceId
+          if (!$dev) { throw 'Gerät nicht angelegt' }
+          # deaktiviert – außer der Agent hat ihn eingeschaltet, weil die Runner-VM keinen Monitor hat
+          if ($dev.Problem -ne 'CM_PROB_DISABLED') { Write-Host "Hinweis: Gerät aktiv ($($dev.Status)) – Agent-Log:"; Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 20 -ErrorAction SilentlyContinue }
+          if ((Get-ItemProperty 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver').VDDPATH -ne "$app\vdd") { throw 'VDDPATH falsch' }
+          $pub = Get-ChildItem Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -match 'SignPath'
+          if ($pub) { throw 'Zertifikat blieb vertrauenswürdig' }
+          $proc = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          Start-Sleep 2
+          if (Get-PnpDevice -HardwareID 'Root\MttVDD' -ErrorAction SilentlyContinue) { throw 'Gerät nicht entfernt' }
+          if (Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -like '*\mttvdd.inf' }) { throw 'Treiberpaket nicht entfernt' }
       - uses: actions/upload-artifact@v4
         with:
           name: remotelyOxygen-Windows-Setup-Test

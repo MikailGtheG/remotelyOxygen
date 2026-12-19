@@ -12,6 +12,7 @@ const P = {
   resolution: 'M3 5h18v11H3zM8 20h8M12 16v4M7 9h3M7 9v3M17 12h-3M17 12V9',
   dashboard: 'M4 13a8 8 0 1 1 16 0M12 13l4-4M7 17h10',
   remote: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  monitors: 'M2 6h12v9H2zM6 19h4M8 15v4M17 9h5v9h-8v-3M18 21h2M19 18v3',
   files: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   share: 'M3 5h18v11H3zM9 20h6M12 8v5M9.5 10.5 12 8l2.5 2.5',
   chat: 'M4 5h16v10H9l-5 4z',

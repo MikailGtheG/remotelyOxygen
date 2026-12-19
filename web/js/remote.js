@@ -36,6 +36,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const canModes = admin && me.role === 'admin' && !!me.features.modes;
   const host = (state.info && state.info.hostname) || location.hostname;
   let screens = me.features.screens || { w: 0, h: 0 };
+  // Monitorauswahl: -1 = alle Monitore; sonst Nummer in der Liste des Agenten (Hauptbildschirm zuerst)
+  let monitors = [], mon = -1;
+  const area = () => (mon >= 0 && monitors[mon] ? monitors[mon] : screens);
   let ws = null, alive = true, wsOk = false, secure = false, noDisplay = false;
   let tool = null; // null = Fernsteuerung, 'pen' = Whiteboard, 'laser' = Laserpointer
 
@@ -225,6 +228,87 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const swatch = (c) => { const sw = h('i', { class: 'sw' }); sw.style.background = okColor(c); return sw; };
   const peerCount = h('span', { class: 'pcount' });
   const peersEl = h('span', { class: 'peers' });
+  // ---------------- Monitore: einzelnen Monitor zeigen, virtuellen Monitor schalten (nur Admins)
+  const monMenu = menuBtn('monitors', 'Monitore', () => monitorItems(), null, 'mons');
+  const monBtn = monMenu.firstChild;
+  monMenu.classList.toggle('hidden', me.role !== 'admin'); // für andere erst, wenn mehrere Monitore da sind
+  let vstate = null; // Zustand des virtuellen Monitors (nur Admins)
+  const monKey = 'oxygen.remote.mon.' + host;
+  try { mon = Number(localStorage.getItem(monKey) ?? -1); } catch (_) { mon = -1; }
+  const monLabel = (m, i) => (m.primary ? 'Hauptbildschirm' : 'Monitor ' + (i + 1)) + (m.name ? ' – ' + m.name : '');
+  function setMonitors(list) {
+    const before = JSON.stringify(monitors.map((m) => [m.x, m.y, m.w, m.h]));
+    monitors = list;
+    if (list.length) { // Gesamtgröße folgt den Monitoren (z. B. nach dem Zuschalten des virtuellen Monitors)
+      screens = { ...screens, w: Math.max(...list.map((m) => m.x + m.w)), h: Math.max(...list.map((m) => m.y + m.h)) };
+    }
+    if (mon >= monitors.length || monitors.length < 2) selectMonitor(-1, false);
+    monMenu.classList.toggle('hidden', monitors.length < 2 && me.role !== 'admin');
+    monTitle();
+    if (JSON.stringify(monitors.map((m) => [m.x, m.y, m.w, m.h])) !== before) { layout(); startStream(); }
+    if (openMenu && openMenu.classList.contains('mons')) openMenu.replaceChildren(...monitorItems());
+  }
+  function monTitle() { monBtn.title = mon >= 0 && monitors[mon] ? 'Monitore – gezeigt: ' + monLabel(monitors[mon], mon) : 'Monitore'; }
+  function selectMonitor(i, restart = true) {
+    if (i === mon) return;
+    mon = i;
+    try { localStorage.setItem(monKey, String(i)); } catch (_) { /* egal */ }
+    wsSend({ t: 'mon', i });
+    monBtn.setAttribute('aria-pressed', String(i >= 0));
+    monTitle();
+    if (restart) { closeMenus(); layout(); startStream(); }
+  }
+  function monitorItems() {
+    const radio = (i, label, sub, extra) => h('button', { class: 'mi radio' + (mon === i ? ' sel' : ''), role: 'menuitemradio', 'aria-checked': String(mon === i),
+      onclick: () => selectMonitor(i) }, icon(i < 0 ? 'monitors' : 'remote'), h('span', { class: 'mi-l' }, label, h('small', {}, sub)), extra || null);
+    const items = [h('div', { class: 'mh' }, 'Anzeige')];
+    items.push(radio(-1, 'Alle Monitore', screens.w + ' × ' + screens.h));
+    monitors.forEach((m, i) => items.push(radio(i, monLabel(m, i), m.w + ' × ' + m.h, m.virtual ? h('span', { class: 'tag' }, 'virtuell') : null)));
+    if (monitors.length < 2) items.push(h('p', { class: 'vnote' }, 'Dieser Rechner hat einen Monitor.'));
+    if (me.role === 'admin' && !monitor) items.push(h('hr'), virtualBox());
+    return items;
+  }
+  function virtualBox() {
+    const box = h('div', { class: 'vbox' }, h('div', { class: 'mh' }, 'Virtueller Monitor'), h('p', { class: 'vnote' }, 'wird geladen …'));
+    const render = () => {
+      const st = vstate || {};
+      if (!st.installed) {
+        box.replaceChildren(h('div', { class: 'mh' }, 'Virtueller Monitor'),
+          h('p', { class: 'vnote' }, 'Nicht installiert. Im Setup die Aufgabe „Virtuellen Monitor bereitstellen“ wählen (still: /MERGETASKS="vdd").'));
+        return;
+      }
+      const cur = !st.enabled ? 'off' : st.reason === 'always' ? 'always' : st.reason === 'auto' ? 'auto' : 'session';
+      const opt = (val, label, sub, dis) => h('button', { class: 'mi radio' + (cur === val ? ' sel' : ''), role: 'menuitemradio', 'aria-checked': String(cur === val), disabled: !!dis,
+        onclick: () => setVirtual(val) }, h('span', { class: 'ico-sp', 'aria-hidden': 'true' }), h('span', { class: 'mi-l' }, label, h('small', {}, sub)));
+      box.replaceChildren(...[h('div', { class: 'mh' }, 'Virtueller Monitor'),
+        cur === 'auto' ? h('p', { class: 'vnote' }, 'Aktiv, weil an diesem Rechner kein Monitor angeschlossen ist.') : null,
+        opt('off', 'Aus', 'kein zusätzlicher Monitor', cur === 'auto'),
+        opt('session', 'Für diese Sitzung', 'unsichtbar am Ort, danach wieder aus'),
+        opt('always', 'Dauerhaft', 'bleibt auch nach der Fernsteuerung'),
+        h('p', { class: 'vnote' }, 'Der Hinweis „Fernzugriff aktiv“ bleibt am Hauptbildschirm sichtbar.')].filter(Boolean));
+    };
+    if (vstate) render();
+    api('/api/remote/virtual').then((r) => { vstate = r.virtual; render(); }).catch(() => { vstate = { installed: false }; render(); });
+    return box;
+  }
+  async function setVirtual(mode) {
+    if (mode === 'auto') return;
+    try {
+      const r = await api('/api/remote/virtual', { method: 'POST', json: { mode } });
+      vstate = r.virtual;
+      toast(mode === 'off' ? 'Virtueller Monitor ausgeschaltet' : 'Virtueller Monitor eingeschaltet – er erscheint gleich in der Liste');
+      // Windows braucht einen Moment, bis der Monitor da ist: einige Male nachfragen und ihn dann zeigen
+      const want = mode !== 'off';
+      for (let i = 0; i < 10 && alive; i++) {
+        await new Promise((res) => setTimeout(res, 700));
+        const list = (await api('/api/remote/virtual')).monitors || [];
+        const vi = list.findIndex((m) => m.virtual);
+        if ((vi >= 0) === want) { setMonitors(list); if (want) selectMonitor(vi); break; }
+      }
+      if (openMenu && openMenu.classList.contains('mons')) openMenu.replaceChildren(...monitorItems());
+    } catch (e) { handleError(e); }
+  }
+
   const legendMenu = menuBtn('group', 'Teilnehmer – wer greift von wo zu', () => legend(), null, 'legend');
   legendMenu.firstChild.append(peerCount);
   peersEl.addEventListener('click', (e) => { e.stopPropagation(); legendMenu.firstChild.click(); });
@@ -264,7 +348,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     peersEl,
     h('span', { class: 'grow' }),
     legendMenu, h('span', { class: 'sepv' }),
-    lensBtn, lensLvl, scaleMenu,
+    lensBtn, lensLvl, monMenu, scaleMenu,
     admin ? h('span', { class: 'sepv' }) : null, admin ? penBtn : null, admin ? laserBtn : null, admin ? drawExtras : null,
     h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor ? clipMenu : null,
     h('span', { class: 'sepv' }), monitor ? null : chatBtn, optMenu, fullBtn, closeBtn);
@@ -302,7 +386,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     scaleBtn.title = 'Skalierung: ' + SCALE[mode][1];
     stage.classList.toggle('native', mode === 'native');
     const sw = stage.clientWidth, sh = stage.clientHeight;
-    const nw = screens.w || img.naturalWidth, nh = screens.h || img.naturalHeight;
+    const nw = area().w || img.naturalWidth, nh = area().h || img.naturalHeight;
     if (!sw || !sh || !nw || !nh) return;
     let w = nw, hh = nh;
     if (mode === 'fit') { const s = Math.min(sw / nw, sh / nh); w = nw * s; hh = nh * s; }
@@ -364,10 +448,10 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const statTimer = setInterval(setStatus, 800);
   function startStream() {
     const q = QUALITY[cfg.quality] || QUALITY.hoch;
-    const nw = screens.w || img.naturalWidth, nh = screens.h || img.naturalHeight;
+    const nw = area().w || img.naturalWidth, nh = area().h || img.naturalHeight;
     lastReq = nw && frame.clientWidth ? streamSize(frame.clientWidth, frame.clientHeight, nw, nh) : 'full';
     const size = lastReq === 'full' ? '&scale=100' : '&width=' + lastReq.split('x')[0] + '&height=' + lastReq.split('x')[1];
-    img.src = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + '&r=' + Math.random();
+    img.src = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + (mon >= 0 ? '&mon=' + mon : '') + '&r=' + Math.random();
   }
   img.addEventListener('load', () => { done(2); if (noDisplay) { noDisplay = false; setStatus(); } });
   // Stream weg: Anzeige fehlt (503) oder Netz unterbrochen – nachfragen und in Ruhe neu verbinden
@@ -386,10 +470,11 @@ export function remoteView(main, me, { monitor = false } = {}) {
   function special(keys) { wsSend({ t: 'sk', s: keys }); img.focus(); }
   function connectWs() {
     ws = new WebSocket(wsUrl('/api/remote/input' + (admin ? '' : '?view=1')));
-    ws.onopen = () => { wsOk = true; done(1); };
+    ws.onopen = () => { wsOk = true; done(1); if (mon >= 0) wsSend({ t: 'mon', i: mon }); };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
-      if (m.t === 'hi' && m.screens) { screens = m.screens; layout(); }
+      if (m.t === 'hi' && m.screens) { screens = m.screens; setMonitors(m.monitors || []); layout(); }
+      if (m.t === 'mons' && Array.isArray(m.list)) setMonitors(m.list);
       if (m.t === 'peers' && Array.isArray(m.list)) showPeers(m.list);
       if (m.t === 'secure') { if (m.on && !secure) wsSend({ t: 'rel' }); secure = !!m.on; setStatus(); }
       if (m.t === 'err') toast(m.s, true);
@@ -482,10 +567,11 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const active = () => admin && wsOk && !secure;
   function pos(e) {
     const r = frame.getBoundingClientRect();
-    if (!r.width || !screens.w) return null;
-    const x = Math.floor((e.clientX - r.left) * screens.w / r.width);
-    const y = Math.floor((e.clientY - r.top) * screens.h / r.height);
-    return { t: 'm', x: Math.max(0, Math.min(screens.w - 1, x)), y: Math.max(0, Math.min(screens.h - 1, y)), iw: screens.w, ih: screens.h };
+    const a = area();
+    if (!r.width || !a.w) return null;
+    const x = Math.floor((e.clientX - r.left) * a.w / r.width);
+    const y = Math.floor((e.clientY - r.top) * a.h / r.height);
+    return { t: 'm', x: Math.max(0, Math.min(a.w - 1, x)), y: Math.max(0, Math.min(a.h - 1, y)), iw: a.w, ih: a.h };
   }
   let pending = null, raf = 0;
   const flush = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; } if (pending) { wsSend(pending); pending = null; } };

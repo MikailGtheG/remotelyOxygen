@@ -54,10 +54,15 @@ func main() {
 	listen := flag.String("listen", "", "Adresse, z. B. :2000 (überschreibt config.json)")
 	initOnly := flag.Bool("init", false, "Konfiguration und Zertifikat anlegen, Fingerabdruck ausgeben, beenden")
 	showVersion := flag.Bool("version", false, "Version anzeigen")
+	vddInstall := flag.String("vdd-install", "", "Setup: virtuellen Monitor aus dieser INF installieren (deaktiviert), beenden")
+	vddRemove := flag.Bool("vdd-remove", false, "Setup: virtuellen Monitor entfernen, beenden")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("oxygen-agent", version)
 		return
+	}
+	if *vddInstall != "" || *vddRemove {
+		os.Exit(vddSetup(*vddInstall, *vddRemove))
 	}
 	// Nach einem Update: Startversuche zählen, bei wiederholtem Scheitern alte Version zurückholen
 	update.Boot(*dataDir, version, "")
@@ -125,6 +130,7 @@ func main() {
 	if cfg.OIDC != nil {
 		opts.OIDC = auth.NewOIDC(*cfg.OIDC, oidcHTTPClient())
 	}
+	attachVirtual(&opts, *dataDir)
 	testHooks(&opts) // nur im Test-Build (Tag oxyfake) belegt
 	if opts.Password == nil && opts.OIDC == nil {
 		log.Fatal("Keine Anmeldemethode aktiv: unter Linux \"oidc\" in config.json eintragen")

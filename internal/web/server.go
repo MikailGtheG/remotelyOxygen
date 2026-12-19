@@ -2,6 +2,7 @@
 package web
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -53,6 +55,8 @@ type Options struct {
 	UI       fs.FS         // Inhalt von web/
 	Admin    admin.System  // nil = admin.New()
 	Updater  *update.Updater
+	Virtual  remote.VirtualCtl // nil = kein virtueller Monitor
+	DataDir  string            // für den Zustand des virtuellen Monitors
 }
 
 type Server struct {
@@ -89,6 +93,14 @@ func New(o Options) *Server {
 	s.slots = map[string]int{}
 	if o.Desktop != nil {
 		s.remote = remote.New(o.Desktop)
+		if o.Virtual != nil {
+			file := ""
+			if o.DataDir != "" {
+				file = filepath.Join(o.DataDir, "vdisplay.json")
+			}
+			s.remote.SetVirtualCtl(o.Virtual, file)
+			go s.remote.WatchHeadless(context.Background(), 15*time.Second)
+		}
 	}
 	if o.Admin == nil {
 		o.Admin = admin.New()
@@ -381,6 +393,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/remote/client", s.require(view, s.handleClientInfo))
 	mux.HandleFunc("GET /api/helper/download", s.require(admin, s.handleHelperDownload))
 	mux.HandleFunc("POST /api/remote/mode", s.require(admin, s.handleSetMode))
+	mux.HandleFunc("GET /api/remote/virtual", s.require(view, s.handleVirtual))
+	mux.HandleFunc("POST /api/remote/virtual", s.require(admin, s.handleSetVirtual))
 	mux.HandleFunc("GET /api/remote/stream", s.require(view, s.handleStream))
 	mux.HandleFunc("GET /api/remote/input", s.require(view, s.handleInput))
 	// alles andere unter /api/ ist unbekannt (nicht an den Dateiserver weiterreichen)

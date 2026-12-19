@@ -37,6 +37,28 @@ func New() (Desktop, error) {
 	return &FakeDesktop{W: 1280, H: 800, PW: 1280, PH: 800}, nil
 }
 
+// SetVirtualMonitor steckt den nachgebildeten virtuellen Monitor (640 breit) an oder ab.
+func (f *FakeDesktop) SetVirtualMonitor(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if on {
+		f.W = f.PW + 640
+	} else {
+		f.W = f.PW
+	}
+}
+
+// Monitors: Hauptbildschirm links oben, ein zweiter (OXY_FAKE_DUAL) rechts daneben als virtueller Monitor.
+func (f *FakeDesktop) Monitors() []Monitor {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	list := []Monitor{{Name: "Testbildschirm", W: f.PW, H: f.PH, Primary: true}}
+	if f.W > f.PW {
+		list = append(list, Monitor{Name: "Virtueller Monitor", X: f.PW, W: f.W - f.PW, H: f.H, Virtual: true})
+	}
+	return list
+}
+
 func (f *FakeDesktop) Screens() (int, int, int, int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -24,6 +24,36 @@ type Moder interface {
 	RestoreMode() error
 }
 
+// Monitor: ein Bildschirm innerhalb des aufgenommenen virtuellen Desktops (X/Y relativ zu dessen linker oberer Ecke).
+type Monitor struct {
+	Name    string `json:"name"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	W       int    `json:"w"`
+	H       int    `json:"h"`
+	Primary bool   `json:"primary,omitempty"`
+	Virtual bool   `json:"virtual,omitempty"` // virtueller Monitor (Treiber), am Ort nicht sichtbar
+}
+
+// Monitorer ist optional: Desktops, die ihre einzelnen Monitore kennen.
+type Monitorer interface {
+	Monitors() []Monitor
+}
+
+// Monitors liefert die Monitore; ohne Unterstützung einen einzigen über den ganzen Desktop.
+func Monitors(d Desktop) []Monitor {
+	if m, ok := d.(Monitorer); ok {
+		if list := m.Monitors(); len(list) > 0 {
+			return list
+		}
+	}
+	vw, vh, _, _ := d.Screens()
+	if vw <= 0 || vh <= 0 {
+		return nil
+	}
+	return []Monitor{{Name: "Bildschirm", W: vw, H: vh, Primary: true}}
+}
+
 type Desktop interface {
 	// Capture liefert ein Bild des gesamten Bildschirms inklusive Mauszeiger.
 	Capture() (*image.RGBA, error)

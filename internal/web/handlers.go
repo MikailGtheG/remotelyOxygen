@@ -390,3 +390,31 @@ func (s *Server) handleSetMode(w http.ResponseWriter, r *http.Request, sess *aut
 	s.o.Audit.Write("remote.mode", sess.Name, clientIP(r), detail)
 	ok(w)
 }
+
+// GET /api/remote/virtual: Zustand des virtuellen Monitors und alle Monitore.
+func (s *Server) handleVirtual(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if s.remote == nil {
+		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, map[string]any{"virtual": s.remote.VirtualState(), "monitors": s.remote.Monitors()})
+}
+
+// POST /api/remote/virtual {"mode":"session"|"always"|"off"}: nur Admins.
+func (s *Server) handleSetVirtual(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if s.remote == nil {
+		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
+		return
+	}
+	var req struct{ Mode string }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&req) != nil {
+		http.Error(w, "Ungültige Anfrage", http.StatusBadRequest)
+		return
+	}
+	if err := s.remote.SetVirtual(req.Mode); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.o.Audit.Write("remote.virtual", sess.Name, clientIP(r), map[string]string{"mode": req.Mode})
+	writeJSON(w, map[string]any{"virtual": s.remote.VirtualState(), "monitors": s.remote.Monitors()})
+}

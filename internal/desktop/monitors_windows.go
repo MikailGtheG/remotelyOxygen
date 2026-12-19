@@ -1,0 +1,117 @@
+//go:build windows && (amd64 || arm64)
+
+package desktop
+
+// Monitore des virtuellen Desktops (EnumDisplayMonitors) mit Bezeichnung des Geräts. Virtuelle Monitore
+// (Virtual Display Driver, Hardware-ID Root\MttVDD) werden gekennzeichnet, damit der Viewer sie
+// unterscheiden kann.
+
+import (
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"unsafe"
+)
+
+var (
+	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
+	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
+	procEnumDisplayDevicesW = user32.NewProc("EnumDisplayDevicesW")
+)
+
+type rect32 struct{ Left, Top, Right, Bottom int32 }
+
+type monitorInfoEx struct {
+	Size    uint32
+	Monitor rect32
+	Work    rect32
+	Flags   uint32
+	Device  [32]uint16
+}
+
+type displayDevice struct {
+	Cb     uint32
+	Name   [32]uint16
+	String [128]uint16
+	State  uint32
+	ID     [128]uint16
+	Key    [128]uint16
+}
+
+func init() {
+	if unsafe.Sizeof(monitorInfoEx{}) != 104 || unsafe.Sizeof(displayDevice{}) != 840 {
+		panic("unerwartete Strukturgrößen für Monitorinfo")
+	}
+}
+
+var (
+	monMu    sync.Mutex // EnumDisplayMonitors ruft den Rückruf synchron auf; einer gleichzeitig
+	monFound []monitorInfoEx
+	monCB    = syscall.NewCallback(func(hmon, hdc, rc, lparam uintptr) uintptr {
+		mi := monitorInfoEx{Size: uint32(unsafe.Sizeof(monitorInfoEx{}))}
+		if r, _, _ := procGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi))); r != 0 && len(monFound) < 64 {
+			monFound = append(monFound, mi)
+		}
+		return 1
+	})
+)
+
+// adapters: Gerätename (\\.\DISPLAYn) → Adapter und angeschlossener Monitor.
+func adapters() map[string][2]displayDevice {
+	out := map[string][2]displayDevice{}
+	for i := uint32(0); i < 64; i++ {
+		ad := displayDevice{Cb: uint32(unsafe.Sizeof(displayDevice{}))}
+		if r, _, _ := procEnumDisplayDevicesW.Call(0, uintptr(i), uintptr(unsafe.Pointer(&ad)), 0); r == 0 {
+			break
+		}
+		mon := displayDevice{Cb: uint32(unsafe.Sizeof(displayDevice{}))}
+		procEnumDisplayDevicesW.Call(uintptr(unsafe.Pointer(&ad.Name[0])), 0, uintptr(unsafe.Pointer(&mon)), 0)
+		out[syscall.UTF16ToString(ad.Name[:])] = [2]displayDevice{ad, mon}
+	}
+	return out
+}
+
+func (d *winDesktop) Monitors() []Monitor {
+	monMu.Lock()
+	monFound = monFound[:0]
+	procEnumDisplayMonitors.Call(0, 0, monCB, 0)
+	found := append([]monitorInfoEx(nil), monFound...)
+	monMu.Unlock()
+
+	vx, vy := metric(smXVirtualScreen), metric(smYVirtualScreen)
+	devs := adapters()
+	var list []Monitor
+	for _, mi := range found {
+		dev := syscall.UTF16ToString(mi.Device[:])
+		m := Monitor{
+			X: int(mi.Monitor.Left) - vx, Y: int(mi.Monitor.Top) - vy,
+			W: int(mi.Monitor.Right - mi.Monitor.Left), H: int(mi.Monitor.Bottom - mi.Monitor.Top),
+			Primary: mi.Flags&1 != 0, // MONITORINFOF_PRIMARY
+		}
+		name := strings.TrimPrefix(dev, `\\.\`)
+		if a, ok := devs[dev]; ok {
+			adapter := syscall.UTF16ToString(a[0].String[:])
+			id := strings.ToLower(syscall.UTF16ToString(a[0].ID[:]))
+			m.Virtual = strings.Contains(id, "mttvdd") || strings.Contains(strings.ToLower(adapter), "virtual display")
+			if s := syscall.UTF16ToString(a[1].String[:]); s != "" && !strings.HasPrefix(s, "Generic") && !strings.HasPrefix(s, "Generischer") {
+				name = s
+			} else if adapter != "" {
+				name = adapter
+			}
+		}
+		m.Name = name
+		list = append(list, m)
+	}
+	// Reihenfolge wie in den Windows-Anzeigeeinstellungen: Hauptbildschirm zuerst, dann von links nach rechts
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].Primary != list[j].Primary {
+			return list[i].Primary
+		}
+		if list[i].X != list[j].X {
+			return list[i].X < list[j].X
+		}
+		return list[i].Y < list[j].Y
+	})
+	return list
+}

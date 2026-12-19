@@ -5,13 +5,16 @@
     task.ps1 -Action Prepare  -Data <Datenordner> -User <DOMÄNE\name>
     task.ps1 -Action Register -Bin <oxygen-agent.exe> -Data <Datenordner> -User <DOMÄNE\name> -Port 16500 [-OpenNetwork | -Firewall <CIDR> | -KeepFirewall]
     task.ps1 -Action Remove
+    task.ps1 -Action VddInstall -Bin <oxygen-agent.exe> -Vdd <Ordner mit MttVDD.inf und vdd_settings.xml>
+    task.ps1 -Action VddRemove  -Bin <oxygen-agent.exe>
 
   Register legt dasselbe an wie install.ps1: Datenordner nur für SYSTEM, Administratoren und den Benutzer,
   geplante Aufgabe "remotelyOxygen" (bei Anmeldung, höchste Rechte, Neustart bei Absturz – das Update-System
   startet über genau diese Aufgabe neu) und auf Wunsch eine Firewall-Regel für private und Domänennetze.
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('Stop', 'Prepare', 'Register', 'Remove', 'ConsoleUser')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Stop', 'Prepare', 'Register', 'Remove', 'ConsoleUser', 'VddInstall', 'VddRemove')][string]$Action,
+    [string]$Vdd,
     [string]$Bin,
     [string]$Data,
     [ValidatePattern('^[^"\r\n]{1,256}$')][string]$User,
@@ -48,7 +51,52 @@ function Protect-Data {
     }
 }
 
+$vddKey = 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver'
+
+# Virtueller Monitor (Virtual Display Driver): Der Treiber ist mit einem öffentlichen Code-Signing-Zertifikat
+# signiert. Damit Windows ihn ohne Rückfrage installiert, steht das Signaturzertifikat nur während der
+# Installation unter „Vertrauenswürdige Herausgeber“ und wird danach wieder entfernt.
+function Install-Vdd {
+    $inf = Join-Path $Vdd 'MttVDD.inf'
+    foreach ($f in $inf, (Join-Path $Vdd 'vdd_settings.xml')) {
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Datei fehlt: $f" }
+    }
+    $cat = (Get-ChildItem -LiteralPath $Vdd -Filter '*.cat' | Select-Object -First 1).FullName
+    if (-not $cat) { throw 'Katalogdatei des Treibers fehlt' }
+    $sig = Get-AuthenticodeSignature -LiteralPath $cat
+    if ($sig.Status -ne 'Valid') { throw "Signatur des Treibers ungültig: $($sig.Status)" }
+    $signer = $sig.SignerCertificate
+    # Einstellungen nur lesbar: SYSTEM/Admins voll, Lokaler Dienst (Treiberhost) und Benutzer nur lesen
+    icacls $Vdd /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)RX' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    New-Item -Path $vddKey -Force | Out-Null
+    Set-ItemProperty -Path $vddKey -Name VDDPATH -Value $Vdd
+    $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine')
+    $store.Open('ReadWrite')
+    $added = -not ($store.Certificates | Where-Object Thumbprint -eq $signer.Thumbprint)
+    if ($added) { $store.Add($signer) }
+    try {
+        $p = Start-Process -FilePath $Bin -ArgumentList @('-vdd-install', "`"$inf`"") -Wait -PassThru -WindowStyle Hidden
+        if ($p.ExitCode -ne 0) { throw "Installation des virtuellen Monitors fehlgeschlagen (Code $($p.ExitCode))" }
+    } finally {
+        if ($added) { $store.Remove($signer) }
+        $store.Close()
+    }
+}
+
+function Remove-Vdd {
+    if ($Bin -and (Test-Path -LiteralPath $Bin -PathType Leaf)) {
+        Start-Process -FilePath $Bin -ArgumentList '-vdd-remove' -Wait -WindowStyle Hidden | Out-Null
+    }
+    # Treiberpaket aus dem Treiberspeicher entfernen
+    Get-WindowsDriver -Online -ErrorAction SilentlyContinue |
+        Where-Object { $_.OriginalFileName -like '*\mttvdd.inf' } |
+        ForEach-Object { pnputil.exe /delete-driver $_.Driver /uninstall /force | Out-Null }
+    Remove-Item -Path $vddKey -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 switch ($Action) {
+    'VddInstall' { Install-Vdd }
+    'VddRemove' { Remove-Vdd }
     # Installation als SYSTEM (GPO, Intune): Konto ermitteln, das gerade an der Konsole angemeldet ist
     'ConsoleUser' {
         $name = (Get-CimInstance Win32_ComputerSystem).UserName

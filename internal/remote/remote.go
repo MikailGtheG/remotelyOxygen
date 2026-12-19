@@ -27,6 +27,8 @@ type Remote struct {
 	modeMu  sync.Mutex
 	inputs  int  // offene Eingabe-Verbindungen
 	changed bool // Auflösung wurde in dieser Sitzung geändert
+
+	virt virtualState // virtueller Monitor
 }
 
 func New(d desktop.Desktop) *Remote { return &Remote{d: d, cap: desktop.NewCapturer(d)} }
@@ -63,6 +65,7 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, 
 	fps := intParam(q.Get("fps"), 15, 1, 30)
 	quality := intParam(q.Get("q"), 70, 20, 95)
 	pct := intParam(q.Get("scale"), 100, 25, 100)
+	mon := intParam(q.Get("mon"), -1, -1, 63)
 	width, height := 0, 0
 	if q.Has("width") || q.Has("height") {
 		width = intParam(q.Get("width"), 0, 0, 4096)
@@ -117,6 +120,9 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, 
 		}
 		repeat = changed
 		buf.Reset()
+		vw := rm.viewOf(mon) // jedes Mal neu: Monitore können wegfallen oder hinzukommen
+		img = vw.crop(img)
+		marks = vw.marks(marks)
 		if width > 0 {
 			img = desktop.Resize(img, width, height)
 		} else {
@@ -149,6 +155,7 @@ type inputMsg struct {
 	Y    int      `json:"y"`
 	Iw   int      `json:"iw"`
 	Ih   int      `json:"ih"`
+	I    int      `json:"i"`
 	B    int      `json:"b"`
 	Dx   int      `json:"dx"`
 	Dy   int      `json:"dy"`
@@ -160,11 +167,13 @@ type inputMsg struct {
 // viewOnly: nur Bild, keine Eingaben (Rolle "view").
 // details: Legende mit IP, Rechner und Browser (nur für Admins).
 func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, details bool) {
-	info, _ := json.Marshal(map[string]any{"t": "hi", "screens": rm.Info(), "viewOnly": viewOnly, "modes": rm.CanChangeMode()})
+	info, _ := json.Marshal(map[string]any{"t": "hi", "screens": rm.Info(), "viewOnly": viewOnly, "modes": rm.CanChangeMode(), "monitors": rm.monitorInfo()})
 	_ = ws.WriteText(string(info))
 	defer rm.board.join(viewer, v, !viewOnly)()
 	if !viewOnly {
 		rm.inputStart()
+		rm.virtualSessionStart()
+		defer rm.virtualSessionEnd() // läuft nach inputEnd: dann ist die Zahl der Fernsteuerungen schon aktuell
 		defer rm.inputEnd()
 	}
 
@@ -173,6 +182,7 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 	go rm.watchSecure(ws, done)
 	go rm.watchPeers(ws, viewer, details, done)
 
+	mon := -1 // betrachteter Monitor (Nachricht "mon"), Eingaben werden darauf umgerechnet
 	heldBtn := map[int]bool{}
 	heldKey := map[string]bool{}
 	release := func() {
@@ -197,7 +207,19 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 			return
 		}
 		var m inputMsg
-		if viewOnly || json.Unmarshal(raw, &m) != nil {
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		if m.T == "mons" { // Monitorliste abfragen – auch nur zum Zusehen
+			b, _ := json.Marshal(map[string]any{"t": "mons", "list": rm.monitorInfo()})
+			_ = ws.WriteText(string(b))
+			continue
+		}
+		if m.T == "mon" {
+			mon = max(-1, min(m.I, 63))
+			continue
+		}
+		if viewOnly {
 			continue
 		}
 		if !rm.Available() {
@@ -208,16 +230,18 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 			continue
 		}
 		if m.T == "an" { // Whiteboard, Laser, Rückgängig, Löschen: ändert nur das Bild, nie die Eingabe
-			rm.Annotate(viewer, Annotation{Tool: m.Tool, X: m.X, Y: m.Y, Pts: m.Pts})
+			rm.Annotate(viewer, rm.viewOf(mon).annotation(Annotation{Tool: m.Tool, X: m.X, Y: m.Y, Pts: m.Pts}))
 			continue
 		}
 		rm.inMu.Lock()
 		switch m.T {
 		case "m":
-			rm.move(m)
+			vw := rm.viewOf(mon)
+			rm.move(m, vw)
 			if m.Iw > 0 && m.Ih > 0 && m.Iw <= 1<<20 && m.Ih <= 1<<20 {
 				x := min(max(0, m.X), m.Iw-1) * 10000 / max(1, m.Iw-1)
 				y := min(max(0, m.Y), m.Ih-1) * 10000 / max(1, m.Ih-1)
+				x, y = vw.toFull(x, y)
 				rm.board.put(viewer, Annotation{Tool: "cursor", X: x, Y: y}, time.Now())
 			}
 		case "d", "u":
@@ -302,9 +326,18 @@ func (rm *Remote) watchSecure(ws *wsock.Conn, done <-chan struct{}) {
 }
 
 // move bildet Viewer-Koordinaten (gemessen im Bild der Größe iw×ih) auf den Desktop ab.
-func (rm *Remote) move(m inputMsg) {
+func (rm *Remote) move(m inputMsg, v view) {
 	vw, vh, pw, ph := rm.d.Screens()
 	if vw <= 0 || vh <= 0 {
+		return
+	}
+	if !v.whole() { // einzelner Monitor: Bildkoordinaten auf dessen Fläche im virtuellen Desktop
+		iw, ih := max(1, m.Iw), max(1, m.Ih)
+		if m.Iw <= 0 || m.Ih <= 0 {
+			iw, ih = v.r.Dx(), v.r.Dy()
+		}
+		x, y := max(0, min(m.X, iw-1)), max(0, min(m.Y, ih-1))
+		rm.d.MouseMove(v.r.Min.X+x*v.r.Dx()/iw, v.r.Min.Y+y*v.r.Dy()/ih)
 		return
 	}
 	iw, ih := m.Iw, m.Ih
