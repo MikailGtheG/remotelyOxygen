@@ -51,7 +51,7 @@ Name: "{group}\remotelyOxygen-Weboberfläche"; Filename: "https://127.0.0.1:{cod
 Name: "{autodesktop}\remotelyOxygen"; Filename: "https://127.0.0.1:{code:GetPort}/"; Tasks: desktop
 
 [Run]
-Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öffnen"; Flags: shellexec postinstall skipifsilent nowait runasoriginaluser
+Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öffnen"; Flags: shellexec postinstall skipifsilent nowait runasoriginaluser; Check: ConsoleReady
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\task.ps1"" -Action Remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
@@ -60,12 +60,17 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 var
   Existing, Access: TInputOptionWizardPage;
   Config: TInputQueryWizardPage;
-  DataDir, InfoFile, Fingerprint, AccountName, PostError: String;
+  DataDir, InfoFile, Fingerprint, AccountName, PostError, EffectivePort: String;
   HasConfig: Boolean;
 
 function GetPort(Param: String): String;
 begin
-  Result := GetIniString('Setup', 'Port', '2000', InfoFile);
+  Result := EffectivePort;
+end;
+
+function ConsoleReady: Boolean;
+begin
+  Result := (PostError = '') and (EffectivePort <> '');
 end;
 
 function KeepConfig: Boolean;
@@ -93,11 +98,11 @@ begin
   ExtractTemporaryFile('task.ps1');
 
   Existing := CreateInputOptionPage(wpSelectDir, 'Vorhandene Installation', 'Es gibt bereits eine Konfiguration',
-    'Zertifikat, Anmelderegeln und alle übrigen Einstellungen bleiben in beiden Fällen erhalten. ' +
+    'Zertifikat, Anmelderegeln und alle übrigen Einstellungen bleiben bei jeder Auswahl erhalten. ' +
     'Ein laufender Agent wird vor dem Austausch beendet und danach neu gestartet.', True, False);
   Existing.Add('Einstellungen beibehalten (Port, Netz, Uploadlimit, Protokolle)');
   Existing.Add('Nur das Uploadlimit aufheben, übrige Einstellungen behalten');
-  Existing.Add('Port, Netz, Uploadlimit und Protokollaufbewahrung neu festlegen');
+  Existing.Add('Port, Netz und Protokolle neu festlegen, Uploadlimit aufheben');
   Existing.SelectedValueIndex := 0;
 
   Access := CreateInputOptionPage(Existing.ID, 'Zugriff auf diesen Computer', 'Wer darf die Anmeldeseite erreichen?',
@@ -107,15 +112,13 @@ begin
   Access.Add('Dieser Computer und eine bestimmte IP-Adresse oder ein Netz');
   Access.SelectedValueIndex := 0;
 
-  Config := CreateInputQueryPage(Access.ID, 'Port und Grenzen', 'HTTPS-Port, Dateiübertragung und Protokolle',
-    'Netz z. B. 192.168.1.25 oder 192.168.1.0/24. Der Port muss frei sein; er wird vor der Installation geprüft.');
+  Config := CreateInputQueryPage(Access.ID, 'Verbindung', 'HTTPS-Port und Protokolle',
+    'Netz z. B. 192.168.1.25 oder 192.168.1.0/24. Uploads sind unbegrenzt.');
   Config.Add('HTTPS-Port (1 bis 65535):', False);
   Config.Add('Zugelassene IP-Adresse oder Netz (CIDR):', False);
-  Config.Add('Maximale Dateigröße beim Hochladen in MiB (0 = unbegrenzt):', False);
   Config.Add('Protokolle aufbewahren in Tagen (0 = unbegrenzt):', False);
-  Config.Values[0] := '2000';
-  Config.Values[2] := '0';
-  Config.Values[3] := '90';
+  Config.Values[0] := ExpandConstant('{param:OXYPORT|2000}');
+  Config.Values[2] := '90';
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -158,8 +161,8 @@ begin
     for I := 1 to Length(Net) do
       if Pos(Net[I], '0123456789abcdefABCDEF.:/') = 0 then begin Result := 'Ungültige IP-Adresse oder ungültiges Netz.'; Exit; end;
     Args := Args + ' -port=' + IntToStr(StrToIntDef(Trim(Config.Values[0]), -1)) +
-      ' -upload=' + IntToStr(StrToIntDef(Trim(Config.Values[2]), -1)) +
-      ' -days=' + IntToStr(StrToIntDef(Trim(Config.Values[3]), -1));
+      ' -upload=0' +
+      ' -days=' + IntToStr(StrToIntDef(Trim(Config.Values[2]), -1));
     if Net <> '' then Args := Args + ' -network=' + Net;
   end;
   if CheckOnly then Args := Args + ' -check';
@@ -201,6 +204,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := ConfigureAgent(True);
+  if Result = '' then begin
+    EffectivePort := GetIniString('Setup', 'Port', '', InfoFile);
+    if (StrToIntDef(EffectivePort, 0) < 1) or (StrToIntDef(EffectivePort, 0) > 65535) then
+      Result := 'Der HTTPS-Port konnte nicht ermittelt werden.';
+  end;
   if Result = '' then
     Result := RunTask(ExpandConstant('{tmp}\task.ps1'), '-Action Stop');
 end;
@@ -208,11 +216,14 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Args: String;
+  Code: Integer;
 begin
   if CurStep <> ssPostInstall then Exit;
   PostError := RunTask(ExpandConstant('{app}\task.ps1'), '-Action Prepare -Data "' + DataDir + '" -User "' + AccountName + '"');
   if PostError = '' then begin
     PostError := ConfigureAgent(False);
+    if (PostError = '') and (GetIniString('Setup', 'Port', '', InfoFile) <> EffectivePort) then
+      PostError := 'Der gespeicherte HTTPS-Port hat sich während der Installation geändert.';
     Fingerprint := GetIniString('Setup', 'Fingerprint', '', InfoFile);
   end;
   if PostError = '' then begin
@@ -224,8 +235,19 @@ begin
       Args := Args + ' -Firewall ' + NetValue;
     PostError := RunTask(ExpandConstant('{app}\task.ps1'), Args);
   end;
+  if PostError = '' then begin
+    if not Exec(ExpandConstant('{tmp}\oxygen-setup.exe'), '-data "' + DataDir + '" -probe -port=' + EffectivePort,
+        '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      PostError := 'Die Weboberfläche antwortet nicht unter https://127.0.0.1:' + EffectivePort +
+        '/ mit dem erwarteten Zertifikat. Bitte prüfen Sie ' + DataDir + '\agent.log und die Aufgabe remotelyOxygen.';
+  end;
   if PostError <> '' then begin
     Log(PostError);
     if not WizardSilent then MsgBox(PostError, mbError, MB_OK);
   end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if PostError <> '' then Result := 10 else Result := 0;
 end;

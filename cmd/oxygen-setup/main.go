@@ -68,7 +68,7 @@ func configure(o options) error {
 		defer ln.Close()
 	}
 	if o.check {
-		return nil
+		return writeInfo(o.info, addr, "")
 	}
 	if cfg == nil {
 		cfg, err = config.Load(o.dir)
@@ -102,12 +102,16 @@ func configure(o options) error {
 			return err
 		}
 	}
-	if o.info != "" {
+	return writeInfo(o.info, addr, fingerprint)
+}
+
+func writeInfo(path, addr, fingerprint string) error {
+	if path != "" {
 		_, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(o.info, []byte(fmt.Sprintf("[Setup]\r\nPort=%s\r\nFingerprint=%s\r\n", port, fingerprint)), 0o600)
+		return os.WriteFile(path, []byte(fmt.Sprintf("[Setup]\r\nPort=%s\r\nFingerprint=%s\r\n", port, fingerprint)), 0o600)
 	}
 	return nil
 }
@@ -128,6 +132,7 @@ func ownPort(dir, addr string) bool {
 
 func main() {
 	var o options
+	probe := flag.Bool("probe", false, "Lokale Weboberfläche prüfen")
 	flag.StringVar(&o.dir, "data", "", "Datenverzeichnis")
 	flag.StringVar(&o.network, "network", "", "Freigegebene IP-Adresse oder CIDR")
 	flag.StringVar(&o.info, "info", "", "Ergebnis für das Setup")
@@ -140,6 +145,13 @@ func main() {
 	flag.Parse()
 	if o.dir == "" {
 		os.Exit(2)
+	}
+	if *probe {
+		if err := checkConsole(o.dir, o.port); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if err := configure(o); err != nil {
 		fmt.Fprintln(os.Stderr, err)

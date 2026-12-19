@@ -97,7 +97,7 @@ function hardwareView(main) {
   const sens = table({ columns: [{ key: 'name', label: 'Sensor' }, { key: 'value', label: 'Wert', num: true, width: 'l', render: (s) => fmtNum(s.value, s.unit === '°C' ? 1 : 0) + ' ' + s.unit }],
     filter: false, empty: 'Keine Sensoren verfügbar (Windows liefert Temperaturen nur auf manchen Mainboards)', initialSort: ['name', 1] });
   p.append(box, h('h2', { class: 'sh' }, 'Sensoren'), sens.el);
-  api('/api/admin/hardware').then((hw) => { box.replaceChildren(kv(hw.info.map((x) => [x.k, x.v]))); sens.set(hw.sensors); })
+  api('/api/admin/hardware').then((hw) => { box.replaceChildren(hw.info && hw.info.length ? kv(hw.info.map((x) => [x.k, x.v])) : h('p', { class: 'muted' }, 'Dieses System liefert keine Angaben zu Mainboard und BIOS.')); sens.set(hw.sensors); })
     .catch((e) => { box.replaceChildren(h('p', { class: 'err' }, e.message)); sens.error(''); });
 }
 

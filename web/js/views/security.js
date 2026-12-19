@@ -72,7 +72,7 @@ function tlsView(main) {
     const days = Math.round((new Date(c.not_after) - Date.now()) / 864e5);
     box.replaceChildren(kv([['Ausgestellt für', c.subject], ['Aussteller', c.self_signed ? 'selbstsigniert' : c.issuer], ['Gültig bis', fmtDate(c.not_after) + ' (' + days + ' Tage)'],
       ['Namen', (c.dns || []).join(', ') || '–'], ['Adressen', (c.ips || []).join(', ') || '–'], ['Fingerabdruck (SHA-256)', h('code', { class: 'fp' }, c.fingerprint)]]),
-    c.self_signed ? note('Browser warnen bei selbstsignierten Zertifikaten. Vergleichen Sie beim ersten Besuch den Fingerabdruck – oder laden Sie ein Zertifikat Ihrer eigenen Zertifizierungsstelle hoch.', 'warn') : null,
+    ...(c.self_signed ? [note('Browser warnen bei selbstsignierten Zertifikaten. Vergleichen Sie beim ersten Besuch den Fingerabdruck – oder laden Sie ein Zertifikat Ihrer eigenen Zertifizierungsstelle hoch.', 'warn')] : []),
     h('div', { class: 'bar' }, tool('restart', 'Neu erzeugen (selbstsigniert)', regen), h('span', { class: 'grow' }), tool('upload', 'Eigenes Zertifikat hochladen …', upload, { primary: true })));
   };
   const load = () => api('/api/security/tls').then(show).catch(handleError);
