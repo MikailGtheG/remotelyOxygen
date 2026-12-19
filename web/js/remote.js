@@ -265,7 +265,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     items.push(radio(-1, 'Alle Monitore', screens.w + ' × ' + screens.h));
     monitors.forEach((m, i) => items.push(radio(i, monLabel(m, i), m.w + ' × ' + m.h, m.virtual ? h('span', { class: 'tag' }, 'virtuell') : null)));
     if (monitors.length < 2) items.push(h('p', { class: 'vnote' }, 'Dieser Rechner hat einen Monitor.'));
-    if (me.role === 'admin' && !monitor) items.push(h('hr'), virtualBox());
+    if (me.role === 'admin' && !monitor && !me.features.legacy) items.push(h('hr'), virtualBox());
     return items;
   }
   function virtualBox() {
@@ -349,9 +349,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
     h('span', { class: 'grow' }),
     legendMenu, h('span', { class: 'sepv' }),
     lensBtn, lensLvl, monMenu, scaleMenu,
-    admin ? h('span', { class: 'sepv' }) : null, admin ? penBtn : null, admin ? laserBtn : null, admin ? drawExtras : null,
-    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor ? clipMenu : null,
-    h('span', { class: 'sepv' }), monitor ? null : chatBtn, optMenu, fullBtn, closeBtn);
+    admin && !me.features.legacy ? h('span', { class: 'sepv' }) : null, ...(admin && !me.features.legacy ? [penBtn, laserBtn, drawExtras] : []),
+    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor && !me.features.legacy ? clipMenu : null,
+    h('span', { class: 'sepv' }), monitor || me.features.legacy ? null : chatBtn, optMenu, fullBtn, closeBtn);
   const hotzone = h('div', { class: 'hotzone', 'aria-hidden': 'true' }); // im Vollbild: Leiste erscheint am oberen Rand
   const root = h('div', { class: 'remote' }, bar, secureBar, h('div', { class: 'rbody' }, stage, side), hotzone);
   main.append(root);

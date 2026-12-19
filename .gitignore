@@ -6,3 +6,4 @@ __pycache__/
 *.pem
 config.json
 !docs/config.beispiel.json
+legacy/cmd/oxygen-legacy-agent/assets_gen.go

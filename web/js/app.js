@@ -90,9 +90,13 @@ const views = { dashboard: dashboardView, remote: remoteView, monitor: (m, me) =
   perf: perfView, journal: journalView, about: aboutView,
   ...manageViews, ...settingsViews, ...serverViews, ...perfViews, ...securityViews };
 
+// Legacy-Agent (Windows XP): Fernsteuerung, Dateitransfer und Info
+const LEGACY = new Set(['remote', 'files', 'about', 'logout']);
+
 function allowed(item) {
   const me = state.me;
   if (me.features.guest) return item.id === 'remote' || item.id === 'logout';
+  if (me.features.legacy && !LEGACY.has(item.id) && !item.children) return false;
   if (!item.need) return true;
   if (item.need === 'admin') return me.role === 'admin';
   if (item.need === 'windows') return me.source === 'windows';
@@ -211,7 +215,7 @@ async function refreshMini() {
 
 function route() {
   const name = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0];
-  const home = state.me.features.guest ? 'remote' : 'dashboard';
+  const home = state.me.features.guest || state.me.features.legacy ? 'remote' : 'dashboard';
   let view = views[name] ? name : home;
   const item = NAV.flatMap((i) => (i.children ? i.children : [i])).find((i) => i.id === view);
   if (!item || !allowed(item)) view = item ? home : view;
@@ -275,7 +279,7 @@ async function start() {
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
   buildNav();
-  startChat();
+  if (!state.me.features.legacy) startChat();
   stopMini();
   $('app').classList.toggle('guest', !!state.me.features.guest);
   if (!state.me.features.guest) { // Gäste sehen nur die Fernsteuerung

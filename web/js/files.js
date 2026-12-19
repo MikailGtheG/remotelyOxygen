@@ -444,8 +444,9 @@ class Pane {
 }
 
 // ------------------------------------------------------------------ Ansicht
-export function filesView(main) {
+export function filesView(main, me) {
   const remote = new RemoteFS();
+  if (me && me.features.legacy) remote.canTrash = false; // Windows XP: kein Papierkorb über die Schnittstelle
   const local = hasFSA ? new LocalFS() : new StageFS();
   const fm = {
     opts: loadOpts(),
@@ -865,7 +866,7 @@ export function filesView(main) {
       const again = h('button', {}, 'Erneut prüfen');
       again.addEventListener('click', async () => { again.disabled = true; const s2 = await helperStatus(1500); if (s2.paired) useHelper(s2); else helperBanner(s2); });
       b.replaceChildren(icon('computer'), h('span', {}, h('b', {}, 'Alle Laufwerke dieses PCs: '), 'Oxygen-Helfer auf diesem PC starten. ',
-        h('a', { href: '/api/helper/download', download: 'oxygen-helper.exe' }, 'Helfer herunterladen')), again);
+        me.features.legacy ? 'Er liegt dem Setup und den Releases bei.' : h('a', { href: '/api/helper/download', download: 'oxygen-helper.exe' }, 'Helfer herunterladen')), again);
     }
   }
 
