@@ -23,6 +23,8 @@ def diagnose(status, methods, errors, visible):
     for path in PRIVATE:
         if path in status and status[path][0] != 401:
             return f"{path} liefert ohne Sitzung HTTP {status[path][0]} statt 401"
+    if errors and METHODS not in status:
+        return "JavaScript-Fehler vor dem Abruf der Anmeldemethoden"
     if METHODS not in status:
         return "Kein Aufruf von /auth/methods. Modulimporte und Sitzungsabfragen prüfen."
     code, mime = status[METHODS]
@@ -48,7 +50,7 @@ def check(browser, port, scenario):
     status, errors, responses = {}, [], {}
     page.on("pageerror", lambda _: errors.append("js"))
 
-    if not port:
+    if not port and scenario == "aktiv":
         page.on("pageerror", lambda e: print("JavaScript:", e.message[:250]))
         page.on("requestfailed", lambda r: print("Ladefehler:", urlsplit(r.url).path, r.failure))
         page.on("console", lambda m: print("Browser:", m.text[:200]) if m.type == "error" else None)
@@ -94,10 +96,11 @@ def check(browser, port, scenario):
         ):
             errors.append("modul")
             if path in ("/vendor/xterm/xterm.mjs", "/vendor/xterm/addon-fit.mjs"):
-                print("Modul prüfen:", path, response.status, response.headers.get("content-type"))
+                print("Modul prüfen:", path, response.status)
 
     page.route("**/*", route)
     page.on("response", record)
+    page.on("requestfailed", lambda r: errors.append("modul") if urlsplit(r.url).path.endswith((".js", ".mjs")) else None)
     try:
         page.goto(base + "/", wait_until="networkidle", timeout=10000)
         field = page.locator("#login-user")
@@ -106,7 +109,7 @@ def check(browser, port, scenario):
                 field.wait_for(state="visible", timeout=2500)
             except BrowserTimeout:
                 pass
-        if not port and not status:
+        if scenario == "aktiv" and not status:
             print("Seite:", page.title(), page.url, "Skripte:", page.locator("script").count())
         methods = None
         if METHODS in responses and status[METHODS][0] == 200:
@@ -115,7 +118,7 @@ def check(browser, port, scenario):
             except (ValueError, UnicodeError):
                 pass
         result = diagnose(status, methods, errors, field.is_visible())
-        print(scenario, status, result or "Anmeldefeld sichtbar")
+        print(scenario, {k: v[0] for k, v in status.items()}, result or "Anmeldefeld sichtbar")
         return result
     finally:
         ctx.close()
