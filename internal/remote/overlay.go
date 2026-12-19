@@ -278,7 +278,9 @@ func (rm *Remote) Annotate(owner string, a Annotation) bool {
 }
 
 // Join meldet einen Teilnehmer an; der Rückgabewert meldet ihn wieder ab.
-func (rm *Remote) Join(owner string, v Viewer, control bool) func() { return rm.board.join(owner, v, control) }
+func (rm *Remote) Join(owner string, v Viewer, control bool) func() {
+	return rm.board.join(owner, v, control)
+}
 
 // UpdateViewer ergänzt Angaben eines verbundenen Teilnehmers.
 func (rm *Remote) UpdateViewer(owner string, f func(*Viewer)) { rm.board.update(owner, f) }
