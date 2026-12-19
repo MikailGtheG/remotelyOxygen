@@ -3,12 +3,12 @@
 
     task.ps1 -Action Stop
     task.ps1 -Action Prepare  -Data <Datenordner> -User <DOMÄNE\name>
-    task.ps1 -Action Register -Bin <oxygen-agent.exe> -Data <Datenordner> -User <DOMÄNE\name> -Port 2000 [-Firewall <CIDR> | -KeepFirewall]
+    task.ps1 -Action Register -Bin <oxygen-agent.exe> -Data <Datenordner> -User <DOMÄNE\name> -Port 16500 [-OpenNetwork | -Firewall <CIDR> | -KeepFirewall]
     task.ps1 -Action Remove
 
   Register legt dasselbe an wie install.ps1: Datenordner nur für SYSTEM, Administratoren und den Benutzer,
   geplante Aufgabe "remotelyOxygen" (bei Anmeldung, höchste Rechte, Neustart bei Absturz – das Update-System
-  startet über genau diese Aufgabe neu) und auf Wunsch eine Firewall-Regel nur für das freigegebene Netz.
+  startet über genau diese Aufgabe neu) und auf Wunsch eine Firewall-Regel für private und Domänennetze.
 #>
 param(
     [Parameter(Mandatory)][ValidateSet('Stop', 'Prepare', 'Register', 'Remove')][string]$Action,
@@ -17,6 +17,7 @@ param(
     [ValidatePattern('^[^"\r\n]{1,256}$')][string]$User,
     [ValidateRange(1, 65535)][int]$Port = 2000,
     [ValidatePattern('^[0-9A-Fa-f.:/]{0,64}$')][string]$Firewall = '',
+    [switch]$OpenNetwork,
     [switch]$KeepFirewall
 )
 $ErrorActionPreference = 'Stop'
@@ -58,6 +59,7 @@ switch ($Action) {
         if (-not (Test-Path -LiteralPath $Bin -PathType Leaf)) { throw "Programmdatei fehlt: $Bin" }
         Protect-Data
         if (-not $KeepFirewall) { Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule }
+        if ($OpenNetwork) { $Firewall = 'Any' }
         if ($Firewall -and -not $KeepFirewall) {
             New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPort $Port -Program $Bin `
                 -RemoteAddress $Firewall -Action Allow -Profile Domain, Private | Out-Null

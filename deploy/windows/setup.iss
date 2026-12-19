@@ -36,7 +36,7 @@ LicenseFile=..\..\LICENSE
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [Tasks]
-Name: "firewall"; Description: "Windows-Firewall nur für das freigegebene Netz öffnen"; Check: NetworkChosen
+Name: "firewall"; Description: "Firewall für private und Domänennetze öffnen (alle Quelladressen)"; Flags: unchecked; Check: CanSetFirewall
 Name: "desktop"; Description: "Verknüpfung zur Weboberfläche auf dem Desktop"; Flags: unchecked
 
 [Files]
@@ -58,7 +58,7 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 
 [Code]
 var
-  Existing, Access: TInputOptionWizardPage;
+  Existing: TInputOptionWizardPage;
   Config: TInputQueryWizardPage;
   DataDir, InfoFile, Fingerprint, AccountName, PostError, EffectivePort: String;
   HasConfig: Boolean;
@@ -78,14 +78,9 @@ begin
   Result := HasConfig and (Existing.Values[0] or Existing.Values[1]);
 end;
 
-function NetworkChosen: Boolean;
+function CanSetFirewall: Boolean;
 begin
-  Result := (not KeepConfig) and Access.Values[1];
-end;
-
-function NetValue: String;
-begin
-  if NetworkChosen then Result := Trim(Config.Values[1]) else Result := '';
+  Result := not KeepConfig;
 end;
 
 procedure InitializeWizard;
@@ -102,37 +97,26 @@ begin
     'Ein laufender Agent wird vor dem Austausch beendet und danach neu gestartet.', True, False);
   Existing.Add('Einstellungen beibehalten (Port, Netz, Uploadlimit, Protokolle)');
   Existing.Add('Nur das Uploadlimit aufheben, übrige Einstellungen behalten');
-  Existing.Add('Port, Netz und Protokolle neu festlegen, Uploadlimit aufheben');
+  Existing.Add('Port und Protokolle neu festlegen, IP- und Uploadlimit aufheben');
   Existing.SelectedValueIndex := 0;
 
-  Access := CreateInputOptionPage(Existing.ID, 'Zugriff auf diesen Computer', 'Wer darf die Anmeldeseite erreichen?',
-    'Anmelden können Konten der Gruppe Administratoren dieses Computers. Der Agent läuft für ' + AccountName +
-    ' mit höchsten Rechten. Bei jeder Fernverbindung erscheint ein Hinweis auf dem Bildschirm.', True, False);
-  Access.Add('Nur dieser Computer');
-  Access.Add('Dieser Computer und eine bestimmte IP-Adresse oder ein Netz');
-  Access.SelectedValueIndex := 0;
-
-  Config := CreateInputQueryPage(Access.ID, 'Verbindung', 'HTTPS-Port und Protokolle',
-    'Netz z. B. 192.168.1.25 oder 192.168.1.0/24. Uploads sind unbegrenzt.');
+  Config := CreateInputQueryPage(Existing.ID, 'Verbindung', 'HTTPS-Port und Protokolle',
+    'Alle Quelladressen dürfen die Anmeldung erreichen. Der Agent läuft für ' + AccountName +
+    ' mit höchsten Rechten. Uploads sind unbegrenzt.');
   Config.Add('HTTPS-Port (1 bis 65535):', False);
-  Config.Add('Zugelassene IP-Adresse oder Netz (CIDR):', False);
   Config.Add('Protokolle aufbewahren in Tagen (0 = unbegrenzt):', False);
-  Config.Values[0] := ExpandConstant('{param:OXYPORT|2000}');
-  Config.Values[2] := '90';
+  Config.Values[0] := ExpandConstant('{param:OXYPORT|16500}');
+  Config.Values[1] := '90';
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := ((PageID = Existing.ID) and not HasConfig) or
-    (((PageID = Access.ID) or (PageID = Config.ID)) and KeepConfig);
+    ((PageID = Config.ID) and KeepConfig);
 end;
 
 procedure CurPageChanged(PageID: Integer);
 begin
-  if PageID = Config.ID then begin
-    Config.Edits[1].Enabled := Access.Values[1];
-    if not Access.Values[1] then Config.Values[1] := '';
-  end;
   if PageID = wpFinished then begin
     if PostError <> '' then
       WizardForm.FinishedLabel.Caption := 'Die Dateien sind installiert, aber die Einrichtung ist nicht vollständig:' + #13#10 + PostError
@@ -145,8 +129,8 @@ end;
 // Konfigurationshelfer: prüft (CheckOnly) oder schreibt config.json und Zertifikat.
 function ConfigureAgent(CheckOnly: Boolean): String;
 var
-  Args, Net: String;
-  I, Code: Integer;
+  Args: String;
+  Code: Integer;
   Detail: AnsiString;
 begin
   Result := '';
@@ -156,14 +140,9 @@ begin
     if Existing.Values[1] then Args := Args + ' -unlimited';
   end
   else begin
-    Net := NetValue;
-    if NetworkChosen and (Net = '') then begin Result := 'Bitte die zugelassene IP-Adresse oder das Netz angeben.'; Exit; end;
-    for I := 1 to Length(Net) do
-      if Pos(Net[I], '0123456789abcdefABCDEF.:/') = 0 then begin Result := 'Ungültige IP-Adresse oder ungültiges Netz.'; Exit; end;
-    Args := Args + ' -port=' + IntToStr(StrToIntDef(Trim(Config.Values[0]), -1)) +
+    Args := Args + ' -all-addresses -port=' + IntToStr(StrToIntDef(Trim(Config.Values[0]), -1)) +
       ' -upload=0' +
-      ' -days=' + IntToStr(StrToIntDef(Trim(Config.Values[2]), -1));
-    if Net <> '' then Args := Args + ' -network=' + Net;
+      ' -days=' + IntToStr(StrToIntDef(Trim(Config.Values[1]), -1));
   end;
   if CheckOnly then Args := Args + ' -check';
   DeleteFile(InfoFile);
@@ -231,8 +210,8 @@ begin
       '" -User "' + AccountName + '" -Port ' + GetPort('');
     if KeepConfig then
       Args := Args + ' -KeepFirewall'
-    else if WizardIsTaskSelected('firewall') and (NetValue <> '') then
-      Args := Args + ' -Firewall ' + NetValue;
+    else if WizardIsTaskSelected('firewall') then
+      Args := Args + ' -OpenNetwork';
     PostError := RunTask(ExpandConstant('{app}\task.ps1'), Args);
   end;
   if PostError = '' then begin
