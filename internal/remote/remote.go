@@ -35,6 +35,15 @@ func intParam(s string, def, lo, hi int) int {
 	return max(lo, min(hi, n))
 }
 
+// Available wird erneut abgefragt, wenn Windows nach dem Start eine Anzeige erkennt.
+func (rm *Remote) Available() bool {
+	if rm == nil {
+		return false
+	}
+	w, h, _, _ := rm.d.Screens()
+	return w > 0 && h > 0
+}
+
 // Info: Bildschirmgrößen für den Viewer.
 func (rm *Remote) Info() map[string]int {
 	vw, vh, pw, ph := rm.d.Screens()
@@ -89,6 +98,9 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string) 
 		}
 		img, _, err := rm.cap.Get(interval / 2)
 		if err != nil || img == nil {
+			if !rm.Available() {
+				return
+			}
 			continue
 		}
 		sum := crc32.Checksum(img.Pix, crcTable)
@@ -173,6 +185,9 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string) {
 		var m inputMsg
 		if viewOnly || json.Unmarshal(raw, &m) != nil {
 			continue
+		}
+		if !rm.Available() {
+			return
 		}
 		if m.T == "rel" {
 			release()
