@@ -31,12 +31,26 @@ type Annotation struct {
 	Pts  [][2]int `json:"pts,omitempty"`
 }
 
-// Peer: Teilnehmer der Fernsteuerung mit seiner Farbe (für die Legende im Browser).
+// Viewer beschreibt, wer von wo zugreift (für die Legende). Client* meldet der Oxygen-Helfer auf dem
+// zugreifenden PC; das ist eine Selbstauskunft und wird im Browser auch so gekennzeichnet.
+type Viewer struct {
+	Name           string    `json:"name"`
+	IP             string    `json:"ip,omitempty"`
+	Host           string    `json:"host,omitempty"`
+	Agent          string    `json:"agent,omitempty"`
+	ClientComputer string    `json:"clientComputer,omitempty"`
+	ClientUser     string    `json:"clientUser,omitempty"`
+	Since          time.Time `json:"since"`
+}
+
+// Peer: Teilnehmer der Fernsteuerung mit seiner Farbe. Details nur für Admins (siehe Peers).
 type Peer struct {
-	ID    string `json:"-"`
-	Name  string `json:"name"`
-	Color string `json:"color"`
-	Me    bool   `json:"me,omitempty"`
+	ID      string `json:"-"`
+	Name    string `json:"name"`
+	Color   string `json:"color"`
+	Me      bool   `json:"me,omitempty"`
+	Control bool   `json:"control"`
+	Viewer
 }
 
 type mark struct {
@@ -51,8 +65,9 @@ type board struct {
 	items   []mark
 	version uint64
 	colors  map[string]color.RGBA // Farbe je Sitzung, solange sie verbunden ist
-	names   map[string]string
+	info    map[string]Viewer
 	refs    map[string]int
+	ctrl    map[string]int // offene Verbindungen mit Eingabe
 }
 
 // Gut unterscheidbar auf hellem und dunklem Desktop.
@@ -84,24 +99,40 @@ func (b *board) inkLocked(owner string) color.RGBA {
 }
 
 // join meldet eine Verbindung an (Bild oder Eingabe). Die Farbe bleibt, bis die letzte Verbindung der Sitzung endet.
-func (b *board) join(owner, name string) func() {
+func (b *board) join(owner string, v Viewer, control bool) func() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.refs == nil {
-		b.refs, b.names = map[string]int{}, map[string]string{}
+		b.refs, b.info, b.ctrl = map[string]int{}, map[string]Viewer{}, map[string]int{}
+	}
+	if b.refs[owner] == 0 {
+		v.Since = time.Now().UTC()
+	} else {
+		v.Since = b.info[owner].Since
+		if v.ClientComputer == "" { // Angaben des Helfers bleiben, auch wenn eine weitere Verbindung ohne sie kommt
+			v.ClientComputer, v.ClientUser = b.info[owner].ClientComputer, b.info[owner].ClientUser
+		}
 	}
 	b.refs[owner]++
-	b.names[owner] = name
+	b.info[owner] = v
+	if control {
+		b.ctrl[owner]++
+	}
 	b.inkLocked(owner)
 	b.version++
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		if control {
+			if b.ctrl[owner]--; b.ctrl[owner] <= 0 {
+				delete(b.ctrl, owner)
+			}
+		}
 		if b.refs[owner]--; b.refs[owner] > 0 {
 			return
 		}
 		delete(b.refs, owner)
-		delete(b.names, owner)
+		delete(b.info, owner)
 		delete(b.colors, owner)
 		// Zeiger und Laser der Sitzung sofort entfernen, Whiteboard-Striche bleiben bis zum Ablauf
 		out := b.items[:0]
@@ -116,12 +147,30 @@ func (b *board) join(owner, name string) func() {
 	}
 }
 
-func (b *board) peers(viewer string) []Peer {
+// update ergänzt Angaben eines verbundenen Teilnehmers (Rechnername per DNS, Helfer-Auskunft).
+func (b *board) update(owner string, f func(*Viewer)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if v, ok := b.info[owner]; ok {
+		f(&v)
+		b.info[owner] = v
+		b.version++
+	}
+}
+
+// peers: Liste mit Farben, der eigene Eintrag zuerst. Ohne details nur Name, Farbe und Modus.
+func (b *board) peers(viewer string, details bool) []Peer {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := make([]Peer, 0, len(b.refs))
 	for id := range b.refs {
-		out = append(out, Peer{ID: id, Name: b.names[id], Color: hexColor(b.colors[id]), Me: id == viewer})
+		p := Peer{ID: id, Name: b.info[id].Name, Color: hexColor(b.colors[id]), Me: id == viewer, Control: b.ctrl[id] > 0}
+		if details {
+			p.Viewer = b.info[id]
+		} else {
+			p.Viewer = Viewer{Name: p.Name}
+		}
+		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Me != out[j].Me {
@@ -229,10 +278,13 @@ func (rm *Remote) Annotate(owner string, a Annotation) bool {
 }
 
 // Join meldet einen Teilnehmer an; der Rückgabewert meldet ihn wieder ab.
-func (rm *Remote) Join(owner, name string) func() { return rm.board.join(owner, name) }
+func (rm *Remote) Join(owner string, v Viewer, control bool) func() { return rm.board.join(owner, v, control) }
 
-// Peers liefert alle verbundenen Teilnehmer mit Farbe, der eigene zuerst.
-func (rm *Remote) Peers(viewer string) []Peer { return rm.board.peers(viewer) }
+// UpdateViewer ergänzt Angaben eines verbundenen Teilnehmers.
+func (rm *Remote) UpdateViewer(owner string, f func(*Viewer)) { rm.board.update(owner, f) }
+
+// Peers liefert alle verbundenen Teilnehmer mit Farbe, der eigene zuerst; details nur für Admins.
+func (rm *Remote) Peers(viewer string, details bool) []Peer { return rm.board.peers(viewer, details) }
 
 func (b *board) snapshot(viewer string, now time.Time) ([]mark, uint64) {
 	b.mu.Lock()

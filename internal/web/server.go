@@ -78,6 +78,7 @@ type Server struct {
 	notified map[string]time.Time
 	watchers map[string]int
 	chat     *chat.Hub
+	viewers  viewerInfo
 }
 
 func New(o Options) *Server {
@@ -377,6 +378,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/chat/ws", s.require(view, s.handleChatWS))
 	mux.HandleFunc("POST /api/remote/annotation", s.require(admin, s.handleAnnotation))
 	mux.HandleFunc("GET /api/remote/modes", s.require(admin, s.handleModes))
+	mux.HandleFunc("POST /api/remote/client", s.require(view, s.handleClientInfo))
 	mux.HandleFunc("POST /api/remote/mode", s.require(admin, s.handleSetMode))
 	mux.HandleFunc("GET /api/remote/stream", s.require(view, s.handleStream))
 	mux.HandleFunc("GET /api/remote/input", s.require(view, s.handleInput))
@@ -428,4 +430,4 @@ func (s *Server) acquire(pool chan struct{}, sess *auth.Session, stream bool) (f
 	}
 }
 
-var guestPaths = map[string]bool{"/api/activity": true, "/api/me": true, "/api/chat": true, "/api/chat/ws": true, "/api/remote/stream": true, "/api/remote/input": true, "/auth/logout": true, "/api/sys/info": true}
+var guestPaths = map[string]bool{"/api/activity": true, "/api/me": true, "/api/chat": true, "/api/chat/ws": true, "/api/remote/client": true, "/api/remote/stream": true, "/api/remote/input": true, "/auth/logout": true, "/api/sys/info": true}

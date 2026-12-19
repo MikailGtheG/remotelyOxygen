@@ -237,7 +237,8 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 	defer cancel()
 	stop := context.AfterFunc(sess.Context(), cancel)
 	defer stop()
-	s.remote.Stream(w, r.WithContext(ctx), sess.ID, sess.Name)
+	s.lookupHost(sess.ID, clientIP(r))
+	s.remote.Stream(w, r.WithContext(ctx), sess.ID, s.viewerFor(sess, r))
 }
 
 // notifyRemote: Hinweis auf dem Bildschirm des Rechners (Einstellung „Benutzer benachrichtigen“),
@@ -284,7 +285,8 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()
-	s.remote.Input(ws, viewOnly, sess.ID, sess.Name)
+	s.lookupHost(sess.ID, ip)
+	s.remote.Input(ws, viewOnly, sess.ID, s.viewerFor(sess, r), sess.Role == config.RoleAdmin)
 	s.o.Audit.Write("remote.end", sess.Name, ip, map[string]string{"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
 

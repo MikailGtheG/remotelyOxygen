@@ -125,8 +125,8 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 		id, _, _ := call("TrackPopupMenu").Call(m, 0x102, uintptr(pt.x), uintptr(pt.y), 0, hwnd, 0, 0)
 		switch id {
 		case 1:
-			names := ws.RemoteUsers()
-			info := fmt.Sprintf("%s\nVersion %s\nAktive Fernzugriffe: %d\n%s", status, version, len(names), strings.Join(names, "\n"))
+			peers := ws.RemotePeers()
+			info := fmt.Sprintf("%s\nVersion %s\n\nAktive Fernzugriffe: %d\n%s", status, version, len(peers), strings.Join(peers, "\n"))
 			call("MessageBoxW").Call(hwnd, uintptr(unsafe.Pointer(wide(info))), uintptr(unsafe.Pointer(wide("remotelyOxygen"))), 0x40)
 		case 2, 3:
 			restart = id == 2

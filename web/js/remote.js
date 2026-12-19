@@ -59,13 +59,13 @@ export function remoteView(main, me, { monitor = false } = {}) {
   // Menüs
   let openMenu = null;
   const closeMenus = () => { if (openMenu) { openMenu.remove(); openMenu = null; } };
-  const menuBtn = (iconName, title, build, label) => {
+  const menuBtn = (iconName, title, build, label, cls = '') => {
     const wrap = h('span', { class: 'rel' });
     const b = tbtn(iconName, title, (e) => {
       e.stopPropagation();
       const had = openMenu && openMenu.parentNode === wrap;
       closeMenus();
-      if (!had) { openMenu = h('div', { class: 'menu', onclick: (ev) => ev.stopPropagation() }, ...build()); wrap.append(openMenu); }
+      if (!had) { openMenu = h('div', { class: 'menu' + (cls ? ' ' + cls : ''), onclick: (ev) => ev.stopPropagation() }, ...build()); wrap.append(openMenu); }
     }, label);
     wrap.append(b);
     return wrap;
@@ -217,25 +217,52 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const stopUnread = watchUnread((n) => { chatCount.textContent = n > 9 ? '9+' : String(n); chatCount.classList.toggle('hidden', !n || !!chatClose); });
   if (!admin) { cadBtn.disabled = true; keysMenu.firstChild.disabled = true; }
 
-  // Teilnehmer mit ihrer Mauszeigerfarbe (nur wenn mehrere verbunden sind)
-  const peersEl = h('span', { class: 'peers hidden', 'aria-label': 'Verbundene Fernbediener' });
-  function showPeers(list) {
-    peersEl.classList.toggle('hidden', list.length < 2);
-    peersEl.replaceChildren(...list.map((p) => {
-      const sw = h('i', { class: 'sw' });
-      sw.style.background = /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : '#888';
-      return h('span', { class: 'peer' + (p.me ? ' me' : ''), title: p.me ? 'Sie – Ihr eigener Zeiger ist nicht markiert' : 'Mauszeiger von ' + p.name + ' in dieser Farbe' },
-        sw, p.me ? 'Sie' : p.name);
-    }));
-    const me1 = list.find((p) => p.me);
-    if (me1 && /^#[0-9a-f]{6}$/i.test(me1.color)) myColor = me1.color;
-  }
+  // Teilnehmer mit ihrer Mauszeigerfarbe; ein Klick öffnet die Legende (wer greift von wo zu)
+  let peers = [];
   let myColor = '#1e90ff';
+  const okColor = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#888');
+  const swatch = (c) => { const sw = h('i', { class: 'sw' }); sw.style.background = okColor(c); return sw; };
+  const peerCount = h('span', { class: 'pcount' });
+  const peersEl = h('span', { class: 'peers' });
+  const legendMenu = menuBtn('group', 'Teilnehmer – wer greift von wo zu', () => legend(), null, 'legend');
+  legendMenu.firstChild.append(peerCount);
+  peersEl.addEventListener('click', (e) => { e.stopPropagation(); legendMenu.firstChild.click(); });
+  function showPeers(list) {
+    peers = list;
+    peerCount.textContent = String(list.length);
+    peersEl.classList.toggle('hidden', list.length < 2);
+    peersEl.replaceChildren(...list.map((p) => h('span', { class: 'peer' + (p.me ? ' me' : ''), title: p.me ? 'Sie – Ihr eigener Zeiger ist nicht markiert' : 'Mauszeiger von ' + p.name + ' in dieser Farbe' },
+      swatch(p.color), p.me ? 'Sie' : p.name)));
+    const me1 = list.find((p) => p.me);
+    if (me1) myColor = okColor(me1.color);
+    if (openMenu && openMenu.classList.contains('legend')) openMenu.replaceChildren(...legend()); // offen: live aktualisieren
+  }
+  function legend() {
+    const since = (t) => (t ? new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '–');
+    const rows = peers.map((p) => {
+      const kv = [];
+      const add = (k, v, hint) => { if (v) kv.push(h('dt', {}, k), h('dd', { title: hint || null }, v)); };
+      const computer = p.clientComputer ? p.clientComputer : p.host || '';
+      add('Rechner', computer, p.clientComputer ? 'laut Oxygen-Helfer auf diesem PC' : p.host ? 'per DNS ermittelt' : '');
+      add('IP-Adresse', p.ip);
+      add('Benutzer dort', p.clientUser || (p.ip ? 'unbekannt (kein Oxygen-Helfer)' : ''), p.clientUser ? 'laut Oxygen-Helfer: dort angemeldetes Windows-Konto' : '');
+      add('Browser', p.agent);
+      add('Seit', since(p.since));
+      return h('li', { class: 'lg' + (p.me ? ' me' : '') },
+        h('div', { class: 'lg-h' }, swatch(p.color), h('b', {}, p.me ? p.name + ' (Sie)' : p.name),
+          h('span', { class: 'lg-mode' + (p.control ? ' ctl' : '') }, p.control ? 'steuert' : 'sieht zu')),
+        kv.length ? h('dl', {}, ...kv) : null);
+    });
+    return [h('div', { class: 'lg-t' }, 'Verbunden mit ' + host, h('span', {}, peers.length + (peers.length === 1 ? ' Teilnehmer' : ' Teilnehmer'))),
+      h('ol', { class: 'lg-list' }, ...rows),
+      me.role === 'admin' ? null : h('p', { class: 'lg-note' }, 'Details zu Rechnern und Adressen sehen nur Administratoren.')];
+  }
 
   const bar = h('div', { class: 'rbar' },
     h('span', { class: 'host' }, dot, host, admin ? null : h('span', { class: 'badge' }, monitor ? 'Überwachung – nur ansehen' : 'nur ansehen')),
     peersEl,
     h('span', { class: 'grow' }),
+    legendMenu, h('span', { class: 'sepv' }),
     lensBtn, lensLvl, scaleMenu,
     admin ? h('span', { class: 'sepv' }) : null, admin ? penBtn : null, admin ? laserBtn : null, admin ? drawExtras : null,
     h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor ? clipMenu : null,

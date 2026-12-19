@@ -84,11 +84,14 @@ func TestModesSetAndAutoRestore(t *testing.T) {
 func TestStrokesPeersUndo(t *testing.T) {
 	now := time.Now()
 	b := new(board)
-	leaveA := b.join("a", "anna")
-	leaveB := b.join("b", "ben")
-	p := b.peers("b")
-	if len(p) != 2 || !p[0].Me || p[0].Name != "ben" || p[0].Color == p[1].Color {
-		t.Fatalf("Teilnehmer: %+v", p)
+	leaveA := b.join("a", Viewer{Name: "anna"}, true)
+	leaveB := b.join("b", Viewer{Name: "ben", IP: "10.0.0.2"}, false)
+	p := b.peers("b", false)
+	if len(p) != 2 || !p[0].Me || p[0].Name != "ben" || p[0].Color == p[1].Color || p[0].IP != "" || !p[1].Control || p[0].Control {
+		t.Fatalf("Teilnehmer (ohne Details): %+v", p)
+	}
+	if d := b.peers("a", true); d[1].IP != "10.0.0.2" || d[1].Since.IsZero() {
+		t.Fatalf("Details für Admins fehlen: %+v", d)
 	}
 	pts := make([][2]int, maxPoints+1)
 	if b.put("a", Annotation{Tool: "pen", Pts: pts}, now) || b.put("a", Annotation{Tool: "pen", Pts: [][2]int{{0, 0}, {10001, 5}}}, now) {
@@ -114,7 +117,7 @@ func TestStrokesPeersUndo(t *testing.T) {
 	if m, _ := b.snapshot("a", now); len(m) != maxStrokes-1 {
 		t.Fatal("Laser nach dem Verlassen nicht entfernt")
 	}
-	if len(b.peers("a")) != 1 {
+	if len(b.peers("a", true)) != 1 {
 		t.Fatal("Teilnehmer nicht abgemeldet")
 	}
 	leaveA()

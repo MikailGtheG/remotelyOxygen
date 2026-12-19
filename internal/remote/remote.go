@@ -58,7 +58,7 @@ var crcTable = crc32.MakeTable(crc32.Castagnoli)
 
 // Stream liefert multipart/x-mixed-replace mit JPEG-Bildern. Unveränderte Bilder werden höchstens
 // alle 2 s wiederholt.
-func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer, name string) {
+func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, v Viewer) {
 	q := r.URL.Query()
 	fps := intParam(q.Get("fps"), 15, 1, 30)
 	quality := intParam(q.Get("q"), 70, 20, 95)
@@ -83,7 +83,7 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer, name st
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte("--" + boundary + "\r\n"))
 	fl.Flush()
-	defer rm.board.join(viewer, name)()
+	defer rm.board.join(viewer, v, false)()
 
 	interval := time.Second / time.Duration(fps)
 	tick := time.NewTicker(interval)
@@ -158,10 +158,11 @@ type inputMsg struct {
 
 // Input verarbeitet Eingaben über eine bereits geprüfte WebSocket-Verbindung.
 // viewOnly: nur Bild, keine Eingaben (Rolle "view").
-func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer, name string) {
+// details: Legende mit IP, Rechner und Browser (nur für Admins).
+func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, details bool) {
 	info, _ := json.Marshal(map[string]any{"t": "hi", "screens": rm.Info(), "viewOnly": viewOnly, "modes": rm.CanChangeMode()})
 	_ = ws.WriteText(string(info))
-	defer rm.board.join(viewer, name)()
+	defer rm.board.join(viewer, v, !viewOnly)()
 	if !viewOnly {
 		rm.inputStart()
 		defer rm.inputEnd()
@@ -170,7 +171,7 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer, name string) {
 	done := make(chan struct{})
 	defer close(done)
 	go rm.watchSecure(ws, done)
-	go rm.watchPeers(ws, viewer, done)
+	go rm.watchPeers(ws, viewer, details, done)
 
 	heldBtn := map[int]bool{}
 	heldKey := map[string]bool{}
@@ -260,12 +261,12 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer, name string) {
 
 // watchSecure meldet Sperrbildschirm/UAC (sicherer Desktop) an den Viewer.
 // watchPeers schickt die Teilnehmerliste mit Farben, sobald sich etwas ändert.
-func (rm *Remote) watchPeers(ws *wsock.Conn, viewer string, done <-chan struct{}) {
+func (rm *Remote) watchPeers(ws *wsock.Conn, viewer string, details bool, done <-chan struct{}) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	last := ""
 	for {
-		list, _ := json.Marshal(map[string]any{"t": "peers", "list": rm.Peers(viewer)})
+		list, _ := json.Marshal(map[string]any{"t": "peers", "list": rm.Peers(viewer, details)})
 		if s := string(list); s != last {
 			if ws.WriteText(s) != nil {
 				return

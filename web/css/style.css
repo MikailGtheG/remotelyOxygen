@@ -238,6 +238,23 @@ canvas.ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-ev
 .peer .sw { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
 .peer.me { color: #9a9a9a; }
 .rgroup { display: inline-flex; align-items: center; gap: 4px; }
+.peers { cursor: pointer; }
+.pcount { margin-left: 4px; font-variant-numeric: tabular-nums; }
+/* Legende: wer greift von wo zu */
+.menu.legend { min-width: 360px; max-height: min(70vh, 560px); overflow: auto; gap: 0; padding: 0; }
+.lg-t { display: flex; justify-content: space-between; gap: var(--s3); padding: 10px 14px; border-bottom: 1px solid #3a3a3a; font-size: 12.5px; color: #a8adb3; }
+.lg-list { list-style: none; margin: 0; padding: 4px 0; }
+.lg { padding: 10px 14px; }
+.lg + .lg { border-top: 1px solid #333; }
+.lg-h { display: flex; align-items: center; gap: var(--s2); font-size: 13px; }
+.lg-h .sw { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.6); flex: none; }
+.lg-h b { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-mode { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: #333; color: #cfcfcf; }
+.lg-mode.ctl { background: #0b3a55; color: #7fd2ff; }
+.lg dl { display: grid; grid-template-columns: 104px 1fr; gap: 3px var(--s3); margin: 8px 0 0 18px; font-size: 12.5px; }
+.lg dt { color: #9a9a9a; }
+.lg dd { margin: 0; color: #e8e8e8; overflow-wrap: anywhere; }
+.lg-note { margin: 0; padding: 8px 14px 12px; font-size: 12px; color: #9a9a9a; }
 .menu .mi.radio { gap: var(--s2); }
 .menu .mi.radio.sel { background: #0b3a55; color: #7fd2ff; }
 .rbtn[aria-pressed="true"] { background: #0b3a55; color: #7fd2ff; }
