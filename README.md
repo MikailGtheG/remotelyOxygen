@@ -72,7 +72,7 @@ Was das Setup einrichtet:
 **Port oder Netz ändern:** Setup erneut starten und „neu festlegen“ wählen. Der laufende Agent wird beendet, Zertifikat und Anmelderegeln bleiben, danach startet er neu. „Beibehalten“ aktualisiert nur das Programm. Mit „Nur das Uploadlimit aufheben“ bleiben alle anderen Einstellungen erhalten.
 **Deinstallieren** (Windows-Einstellungen → Apps) entfernt Programm, Aufgabe und Firewall-Regel. Die Daten in `C:\ProgramData\remotelyOxygen` bleiben, damit eine Neuinstallation Zertifikat und Einstellungen wiederfindet.
 
-Ohne Oberfläche, z. B. für Softwareverteilung: `remotelyOxygen-Setup.exe /VERYSILENT` (alle Quelladressen, Port 16500, ohne Firewall-Freigabe, bei vorhandener Konfiguration bleibt sie unverändert) oder das Skript:
+Ohne Oberfläche für die Softwareverteilung (GPO, Intune, PowerShell): `remotelyOxygen-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` – Port, Netz, Benutzer, Firewall und Ergebnisdatei lassen sich per Parameter setzen, siehe [docs/VERTEILUNG.md](docs/VERTEILUNG.md). Alternativ das Skript:
 
 ```powershell
 # PowerShell als Administrator, im Ordner mit oxygen-agent-windows-amd64.exe und install.ps1:
