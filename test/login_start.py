@@ -46,6 +46,11 @@ def check(browser, port, scenario):
     status, errors, responses = {}, [], {}
     page.on("pageerror", lambda _: errors.append("js"))
 
+    if not port:
+        page.on("pageerror", lambda e: print("JavaScript:", e.message[:250]))
+        page.on("requestfailed", lambda r: print("Ladefehler:", urlsplit(r.url).path, r.failure))
+        page.on("console", lambda m: print("Browser:", m.text[:200]) if m.type == "error" else None)
+
     def route(r):
         req = r.request
         path = urlsplit(req.url).path
@@ -62,12 +67,14 @@ def check(browser, port, scenario):
                 return r.fulfill(status=404, body="")
             mime = "text/plain" if scenario == "Text" else JSON
             return r.fulfill(content_type=mime, body=json.dumps({"password": scenario != "inaktiv"}))
+        if path.startswith("/img/"):
+            return r.fulfill(status=204, body="")
         if path == "/":
-            return r.fulfill(path=WEB / "index.html", content_type="text/html")
+            return r.fulfill(body=(WEB / "index.html").read_bytes(), content_type="text/html; charset=utf-8")
         if path.startswith(("/js/", "/css/")):
             file = (WEB / path[1:]).resolve()
             if WEB in file.parents and file.is_file():
-                return r.fulfill(path=file, content_type="text/javascript" if path.endswith(".js") else "text/css")
+                return r.fulfill(body=file.read_bytes(), content_type="text/javascript" if path.endswith(".js") else "text/css")
         return r.fulfill(status=404, body="")
 
     def record(response):
@@ -77,6 +84,8 @@ def check(browser, port, scenario):
             responses[path] = response
         if path.endswith(".js") and response.status >= 400:
             errors.append("modul")
+            if not port:
+                print("Modul fehlt:", path)
 
     page.route("**/*", route)
     page.on("response", record)
@@ -88,6 +97,8 @@ def check(browser, port, scenario):
                 field.wait_for(state="visible", timeout=2500)
             except BrowserTimeout:
                 pass
+        if not port and not status:
+            print("Seite:", page.title(), page.url, "Skripte:", page.locator("script").count())
         methods = None
         if METHODS in responses and status[METHODS][0] == 200:
             try:
