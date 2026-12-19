@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.4.2",
+  "channel": "stable",
+  "published": "2026-12-19T15:41:05Z",
+  "rollout": 100,
+  "notes": "remotelyOxygen 0.4.2 – Fernzugriff unter Windows\n\n- Der Hinweis auf aktive Fernzugriffe erscheint oben mittig und ist halbtransparent. Mausklicks erreichen die Anwendung darunter, auch bei der Bedienung von WinCC.\n- Die Breite passt sich den Kontonamen an. Bei langen Listen zeigt „Status anzeigen“ im Infobereich alle Verbindungen.\n- Ein blauer Monitor mit Mauszeiger kennzeichnet den Agenten, ein gelber Ordner mit Pfeil den Oxygen-Helfer. Das Chatfenster bleibt unten rechts.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "15ec324ee708e6f19bb7986668d816c49285c8bdee27ca8d7c1b2391a67f8978",
+      "size": 9412756
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "3a23b1d88a02b38e342df02e705d8a7cb00f453c2fdbe3052eb621a8b4869675",
+      "size": 8913044
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "8ddf5ed066d2fa19c1da388be4591960f7a7a105de9aa355e97ea076080d1b3b",
+      "size": 9963008
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "48b820bddca8e510ee8dc286ee38d82bc92e5c370de047227f031195c860a40f",
+      "size": 9278976
+    }
+  }
+}
