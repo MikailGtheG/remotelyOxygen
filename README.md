@@ -16,7 +16,7 @@ Die Menüstruktur entspricht RemotelyAnywhere 12, ohne Platzhalter:
 | Bereich | Inhalt | Windows | Linux |
 |---|---|---|---|
 | Dashboard | Systeminformationen, Ereignisse, Prozesse, Netzwerkverkehr, Laufwerke, geplante Tasks, Zugriffe, Hotfixes | ✅ | ✅ |
-| Fernsteuerung | Live-Bild, Maus, Tastatur (Scancodes), Lupe, Zwischenablage, Hinweis an den lokalen Benutzer, nur ansehen | ✅ | Phase 3 |
+| Fernsteuerung | Live-Bild, Maus, Tastatur (Scancodes), Lupe, Zwischenablage, Einpassen/Strecken/1:1, echtes Vollbild, Bildschirmauflösung ändern, Whiteboard und Laserpointer, mehrere Fernbediener mit farbigen Mauszeigern, Hinweis vor Ort, nur ansehen | ✅ | Phase 3 |
 | Dateitransfer | Zwei-Fenster-Commander wie RA, Fortsetzen, Synchronisieren, ZIP, Editor | ✅ | ✅ |
 | Desktopfreigabe | Einladungslink für Gäste (einmalig, befristet, wahlweise mit Steuerung) | ✅ | ✅ |
 | Dialog | Chat mit dem lokalen Benutzer, Nachricht als Fenster | ✅ | ✅ |
@@ -52,7 +52,7 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 
 ### Windows (grafischer Installer)
 
-Im Windows-Testbuild öffnet das Symbol im Infobereich ein Menü für Status, Neustart und Beenden. Solange Bild oder Eingabe verbunden sind, bleibt am oberen Bildschirmrand ein Hinweis mit den Kontonamen sichtbar. Der Agent läuft in der angemeldeten Windows-Sitzung. Für einen Build ohne Konsolenfenster beim Linken des Agenten `-H=windowsgui` angeben.
+Der Agent läuft im Hintergrund ohne Konsolenfenster (Ausgaben stehen in `C:\ProgramData\remotelyOxygen\agent.log`). Das Symbol im Infobereich öffnet per Klick ein Menü für Status, Neustart und Beenden. Solange jemand fernsteuert oder zusieht, zeigt ein Hinweis unten rechts über dem Infobereich die Kontonamen, wie bei RA; er lässt sich nicht wegklicken.
 
 1. Aus den [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) **remotelyOxygen-Setup.exe** laden und den SHA-256-Wert mit `remotelyOxygen-Setup.exe.sha256` vergleichen (`Get-FileHash .\remotelyOxygen-Setup.exe`). Das Setup enthält genau die Programme, die gegen das signierte `manifest.json` geprüft wurden. Eine Authenticode-Signatur hat es noch nicht, deshalb warnt SmartScreen beim ersten Start.
 2. Setup starten und die Administratorabfrage bestätigen. Es wählt automatisch x64 oder ARM64.
@@ -114,7 +114,7 @@ SKIP_E2E=1 ./build.sh   # ohne Browser-Test
 
 Der Test-Build (`go build -tags oxyfake ./cmd/oxygen-agent`) enthält einen nachgebildeten Desktop und Test-Konten aus `OXY_TEST_USERS`. Release-Builds enthalten nichts davon.
 
-Aufbau und Schnittstellen: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) · Sicherheitskonzept: [docs/SICHERHEIT.md](docs/SICHERHEIT.md) · Gestaltung: [docs/GESTALTUNG.md](docs/GESTALTUNG.md)
+Aufbau und Schnittstellen: [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) · Sicherheitskonzept: [docs/SICHERHEIT.md](docs/SICHERHEIT.md) · Gestaltung: [docs/GESTALTUNG.md](docs/GESTALTUNG.md) · Gemeinsame Fernsteuerung: [docs/ZUSAMMENARBEIT.md](docs/ZUSAMMENARBEIT.md)
 
 **Mitarbeit durch KI-Agenten:** Regeln und Zuständigkeiten stehen in [AGENTS.md](AGENTS.md). Das Frontend pflegt ausschließlich Claude.
 

@@ -100,7 +100,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     items.push(h('hr'),
       h('div', { class: 'row' }, t, h('button', { class: 'mi', disabled: !admin, onclick: send }, 'Senden')),
       h('hr'),
-      h('label', {}, 'Verbinden-Dialog automatisch schließen', ac));
+      h('label', { class: 'chk' }, 'Verbinden-Dialog automatisch schließen', ac));
     return items;
   }, 'Optionen');
 
@@ -108,9 +108,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
   function resolutionField() {
     const sel = h('select', { disabled: true, 'aria-label': 'Bildschirmauflösung' }, h('option', {}, 'wird geladen …'));
     api('/api/remote/modes').then((r) => {
-      const cur = r.current.w + '×' + r.current.h;
+      const cur = r.current.w + ' × ' + r.current.h;
       sel.replaceChildren(
-        h('option', { value: 'restore' }, r.changed ? 'Windows-Einstellung wiederherstellen' : 'Windows-Einstellung (' + cur + ')'),
+        h('option', { value: 'restore' }, r.changed ? 'Zurücksetzen (Windows)' : 'Windows (' + cur + ')'),
         ...r.modes.map((m) => h('option', { value: m.w + 'x' + m.h, selected: r.changed && m.w === r.current.w && m.h === r.current.h }, m.w + ' × ' + m.h)));
       if (!r.changed) sel.value = 'restore';
       sel.disabled = false;

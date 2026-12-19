@@ -146,14 +146,14 @@ type inputMsg struct {
 	Tool string   `json:"tool"`
 	Pts  [][2]int `json:"pts"`
 	X    int      `json:"x"`
-	Y  int    `json:"y"`
-	Iw int    `json:"iw"`
-	Ih int    `json:"ih"`
-	B  int    `json:"b"`
-	Dx int    `json:"dx"`
-	Dy int    `json:"dy"`
-	C  string `json:"c"`
-	S  string `json:"s"`
+	Y    int      `json:"y"`
+	Iw   int      `json:"iw"`
+	Ih   int      `json:"ih"`
+	B    int      `json:"b"`
+	Dx   int      `json:"dx"`
+	Dy   int      `json:"dy"`
+	C    string   `json:"c"`
+	S    string   `json:"s"`
 }
 
 // Input verarbeitet Eingaben über eine bereits geprüfte WebSocket-Verbindung.

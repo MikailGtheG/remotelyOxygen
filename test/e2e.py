@@ -354,11 +354,45 @@ def main():
             check(page.evaluate("() => JSON.parse(localStorage.getItem('oxygen.remote')).lens") == 4, "Zoomstufe 4× gespeichert")
             page.click("button[title^='Lupe']")
             check(page.locator("canvas.lens").is_hidden(), "Lupe aus")
+            # Skalierung: Strecken füllt den ganzen Bereich, Einpassen behält das Seitenverhältnis
+            geo = """() => { const s = document.querySelector('.stage').getBoundingClientRect(), f = document.querySelector('.frame').getBoundingClientRect();
+                return [Math.round(s.width), Math.round(s.height), Math.round(f.width), Math.round(f.height)]; }"""
+            page.click("button[title^='Skalierung']"); page.click(".menu .mi:has-text('Strecken')")
+            g = page.evaluate(geo)
+            check(g[0] == g[2] and g[1] == g[3], f"Strecken füllt den Bereich {g}")
+            page.click("button[title^='Skalierung']"); page.click(".menu .mi:has-text('Einpassen')")
+            g = page.evaluate(geo)
+            check(abs(g[2] / g[3] - 1280 / 800) < 0.01 and (g[2] == g[0] or g[3] == g[1]), f"Einpassen mit Seitenverhältnis {g}")
+            # Whiteboard: Strich erscheint im übertragenen Bild (für alle Zuschauer)
+            page.click("button[title^='Whiteboard']")
+            box = page.locator(".frame").bounding_box()
+            x0, y0 = box["x"] + box["width"] * 0.3, box["y"] + box["height"] * 0.4
+            page.mouse.move(x0, y0); page.mouse.down()
+            for i in range(1, 25):
+                page.mouse.move(x0 + i * 10, y0)
+            page.mouse.up()
+            time.sleep(1.5)
+            red = page.evaluate("""() => { const i = document.querySelector('img.screen'); const c = document.createElement('canvas');
+                c.width = i.naturalWidth; c.height = i.naturalHeight; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+                const y = Math.round(c.height * 0.4), d = g.getImageData(0, y - 3, c.width, 7).data; let n = 0;
+                for (let k = 0; k < d.length; k += 4) if (d[k] > 200 && d[k + 1] < 140 && d[k + 2] < 140) n++; return n; }""")
+            check(red > 50, f"Whiteboard-Strich im Bild ({red} rote Bildpunkte)")
+            page.click("button[title^='Alle Zeichnungen löschen']")
+            page.keyboard.press("Escape")
+            check(not page.evaluate("() => document.querySelector('.stage').classList.contains('drawing')"), "Esc beendet das Zeichnen")
+            # Auflösung des Rechners ändern; nach dem Ende der Fernsteuerung stellt der Agent sie zurück
+            page.click("button[title='Optionen']")
+            wait_js("document.querySelector('.menu select[aria-label=Bildschirmauflösung]') && !document.querySelector('.menu select[aria-label=Bildschirmauflösung]').disabled")
+            page.select_option(".menu select[aria-label=Bildschirmauflösung]", "1024x768")
+            wait_js("document.querySelector('img.screen').naturalWidth > 0 && Math.abs(document.querySelector('img.screen').naturalWidth / document.querySelector('img.screen').naturalHeight - 4 / 3) < 0.01", 10)
+            check(True, "Auflösung 1024 × 768 eingestellt")
             # Host-Bildschirmüberwachung: auch als Admin nur ansehen (serverseitig erzwungen)
             page.goto(URL + "/#/monitor")
             page.wait_for_selector(".rbar >> text=Überwachung – nur ansehen")
             time.sleep(1)
             check(page.is_disabled("button[title='Strg+Alt+Entf senden']"), "Host-Bildschirmüberwachung ohne Eingaben")
+            sc = page.evaluate("() => fetch('/api/me').then(r => r.json()).then(j => j.features.screens)")
+            check(sc["w"] == 1280 and sc["h"] == 800, f"Auflösung nach der Fernsteuerung zurückgesetzt {sc}")
             page.screenshot(path=os.path.join(ROOT, "test", "e2e_remote.png"))
 
             check(not errors, f"keine JS-Fehler {errors}")

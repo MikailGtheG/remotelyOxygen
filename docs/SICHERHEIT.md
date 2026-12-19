@@ -75,3 +75,11 @@ Jede ändernde Aktion steht im Audit-Log; Passwörter werden nie protokolliert. 
 Abmelden, administratives Beenden, Ablauf und Widerruf von Gastzugängen schließen auch bestehende Terminal-, Eingabe- und Bildverbindungen. Leseabfragen im Hintergrund verlängern die Sitzung nicht. Schreibende Aktionen und `POST /api/activity` mit gültigem Origin und CSRF-Token verlängern die Leerlauffrist. Die absolute Frist und die Endzeit für Gäste bleiben unverändert.
 
 Der Agent begrenzt Terminal-, Bild- und Eingabeverbindungen zusammen auf 16, davon höchstens 4 je Sitzung und höchstens 8 für alle Nicht-Admins (Rolle `view`, Gäste) zusammen. So kann kein Gast die Plätze der Admins belegen. Aufwendige Dateioperationen sind auf 8 begrenzt. Die Oberfläche meldet echte Eingaben (Maus, Tastatur) höchstens einmal pro Minute über `/api/activity`. Bei Überlastung antwortet er mit HTTP 429. Abmelden bleibt möglich. Beim Fortsetzen eines Uploads wird zuerst eine temporäre Datei aufgebaut. Bei 0 oder fehlendem Eintrag gilt keine Größenbeschränkung. Ein positives Limit gilt für das gesamte Ergebnis. Beim Fortsetzen muss neben der bisherigen Datei genug Platz für die vollständige neue Datei frei sein. Die Inhaltsprüfung des vorhandenen Dateianfangs muss der Client vornehmen.
+
+## Gemeinsame Fernsteuerung (0.3)
+
+| Thema | Umsetzung |
+|---|---|
+| Whiteboard, Laser, fremde Mauszeiger | nur über die bereits geprüfte Eingabeverbindung oder `POST` mit Origin und CSRF; Verbindungen „nur ansehen“ können nicht zeichnen. Koordinaten 0–10000, höchstens 512 Punkte je Strich und 256 Striche, Nachricht höchstens 1 MB. Farben und Markierungen verschwinden mit der Sitzung. |
+| Bildschirmauflösung | nur Admins, nur Modi aus Windows' eigener Liste (geprüft mit `CDS_TEST` vor dem Umschalten), nie in die Registry geschrieben; automatische Rückstellung, wenn die letzte Fernsteuerung endet. Jede Änderung im Audit-Log (`remote.mode`). |
+| Hinweis vor Ort | Solange Bild oder Eingabe verbunden sind, zeigt Windows unten rechts einen Hinweis mit den Kontonamen. Er ist nicht abschaltbar und lässt sich nicht schließen. |

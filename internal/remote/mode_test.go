@@ -34,7 +34,7 @@ func (d *modeDesk) SecureAttention() error     { return nil }
 func (d *modeDesk) Modes() (desktop.Mode, []desktop.Mode, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.cur, []desktop.Mode{{1920, 1080, 60}, {1920, 1080, 144}, {1280, 720, 60}, {640, 400, 60}}, nil
+	return d.cur, []desktop.Mode{{W: 1920, H: 1080, Hz: 60}, {W: 1920, H: 1080, Hz: 144}, {W: 1280, H: 720, Hz: 60}, {W: 640, H: 400, Hz: 60}}, nil
 }
 func (d *modeDesk) SetMode(m desktop.Mode) error {
 	d.mu.Lock()

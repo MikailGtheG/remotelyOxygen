@@ -197,12 +197,14 @@ td .acts button.x:hover { background: var(--silver-1); color: var(--err); }
 .rbtn svg.i { width: 18px; height: 18px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #777; display: inline-block; }
 .dot.ok { background: #3ddc84; } .dot.warn { background: var(--yellow); }
-.menu { position: absolute; top: 40px; right: 0; min-width: 240px; background: #2b2b2b; border: 1px solid #3a3a3a; border-radius: var(--r); box-shadow: 0 12px 32px rgba(0,0,0,.45);
+.menu { position: absolute; top: 40px; right: 0; min-width: 340px; background: #2b2b2b; border: 1px solid #3a3a3a; border-radius: var(--r); box-shadow: 0 12px 32px rgba(0,0,0,.45);
   padding: 6px; z-index: 20; color: #e8e8e8; display: flex; flex-direction: column; gap: 2px; }
 .menu .mi { justify-content: flex-start; width: 100%; background: transparent; border: 0; color: inherit; min-height: 32px; font-size: 13px; }
 .menu .mi:hover { background: #3a3a3a; }
-.menu label { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 8px; padding: 4px 10px; font-size: 13px; }
+.menu label { display: grid; grid-template-columns: 1fr 200px; align-items: center; gap: 8px; padding: 4px 10px; font-size: 13px; }
 .menu select, .menu input { background: #1f1f1f; color: #eee; border-color: #444; min-height: 28px; }
+.menu:has(> .mi.radio) { min-width: 220px; }
+.menu label.chk { grid-template-columns: 1fr auto; }
 .menu hr { border: 0; border-top: 1px solid #3a3a3a; margin: 4px 0; width: 100%; }
 .menu .row { display: flex; gap: 6px; padding: 4px 10px; }
 .menu .row input { flex: 1; }
