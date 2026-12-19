@@ -225,6 +225,15 @@ func fail(w http.ResponseWriter, err error) {
 	http.Error(w, msg, code)
 }
 
+// Ein einzelner Laufwerksbuchstabe mit Doppelpunkt bezeichnet im Dateimanager
+// immer die Wurzel. Relative Pfade wie C:Ordner bleiben ungültig.
+func browserPath(p string) (string, error) {
+	if runtime.GOOS == "windows" && len(p) == 2 && p[1] == ':' {
+		p += `\`
+	}
+	return Clean(p)
+}
+
 // ListHandler: GET ?path= – leer liefert die Laufwerke bzw. "/".
 func (h *Handler) ListHandler(w http.ResponseWriter, r *http.Request) {
 	raw := r.URL.Query().Get("path")
@@ -232,7 +241,7 @@ func (h *Handler) ListHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"path": "", "parent": "", "entries": Roots(), "places": Places()})
 		return
 	}
-	p, err := Clean(raw)
+	p, err := browserPath(raw)
 	if err != nil {
 		fail(w, err)
 		return
@@ -252,7 +261,7 @@ func (h *Handler) ListHandler(w http.ResponseWriter, r *http.Request) {
 
 // StatHandler: GET ?path= – Eigenschaften eines Eintrags (für Konfliktabfragen und „Eigenschaften“).
 func (h *Handler) StatHandler(w http.ResponseWriter, r *http.Request) {
-	p, err := Clean(r.URL.Query().Get("path"))
+	p, err := browserPath(r.URL.Query().Get("path"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -491,7 +500,7 @@ func uploadBody(w http.ResponseWriter, r *http.Request, limit, offset int64) io.
 // im Zielordner geschrieben und danach umbenannt – kein halber Upload unter dem Zielnamen.
 func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	dir, err := Clean(q.Get("dir"))
+	dir, err := browserPath(q.Get("dir"))
 	if err != nil {
 		fail(w, err)
 		return
