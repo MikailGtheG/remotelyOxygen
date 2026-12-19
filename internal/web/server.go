@@ -360,6 +360,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc(rt.Method+" "+rt.Path, s.require(admin, plain(rt.Fn)))
 	}
 	s.manageRoutes(mux)
+	mux.HandleFunc("POST /api/remote/annotation", s.require(admin, s.handleAnnotation))
 	mux.HandleFunc("GET /api/remote/stream", s.require(view, s.handleStream))
 	mux.HandleFunc("GET /api/remote/input", s.require(view, s.handleInput))
 	// alles andere unter /api/ ist unbekannt (nicht an den Dateiserver weiterreichen)

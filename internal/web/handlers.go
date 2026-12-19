@@ -13,6 +13,7 @@ import (
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
 	"github.com/MikailGtheG/remotelyOxygen/internal/config"
+	"github.com/MikailGtheG/remotelyOxygen/internal/remote"
 	"github.com/MikailGtheG/remotelyOxygen/internal/term"
 	"github.com/MikailGtheG/remotelyOxygen/internal/wsock"
 )
@@ -230,7 +231,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 	defer cancel()
 	stop := context.AfterFunc(sess.Context(), cancel)
 	defer stop()
-	s.remote.Stream(w, r.WithContext(ctx))
+	s.remote.Stream(w, r.WithContext(ctx), sess.ID)
 }
 
 // notifyRemote: Hinweis auf dem Bildschirm des Rechners (Einstellung „Benutzer benachrichtigen“),
@@ -273,7 +274,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()
-	s.remote.Input(ws, viewOnly)
+	s.remote.Input(ws, viewOnly, sess.ID)
 	s.o.Audit.Write("remote.end", sess.Name, ip, map[string]string{"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
 
@@ -312,4 +313,20 @@ func (s *Server) RemoteUsers() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+func (s *Server) handleAnnotation(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if s.remote == nil {
+		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
+		return
+	}
+	var a remote.Annotation
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&a) != nil || dec.Decode(new(any)) != io.EOF || !s.remote.Annotate(sess.ID, a) {
+		http.Error(w, "Ungültige Markierung oder Zeichenfläche voll", http.StatusBadRequest)
+		return
+	}
+	s.o.Audit.Write("remote.annotation", sess.Name, clientIP(r), map[string]string{"tool": a.Tool})
+	ok(w)
 }

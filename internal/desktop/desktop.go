@@ -78,6 +78,15 @@ func Scale(src *image.RGBA, pct int) *image.RGBA {
 	sb := src.Bounds()
 	w := sb.Dx() * pct / 100
 	h := sb.Dy() * pct / 100
+	return Resize(src, w, h)
+}
+
+// Resize ändert ausschließlich die übertragene Bildgröße.
+func Resize(src *image.RGBA, w, h int) *image.RGBA {
+	sb := src.Bounds()
+	if sb.Dx() == w && sb.Dy() == h {
+		return src
+	}
 	if w < 1 || h < 1 {
 		w, h = 1, 1
 	}
