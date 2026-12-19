@@ -113,6 +113,12 @@ jobs:
           $r = Get-Content $ini -Raw
           if ($r -notmatch 'Port=24444' -or $r -notmatch 'Fingerprint=[0-9A-F:]{95}' -or $r -notmatch 'Fehler=\r?\n') { throw "Ergebnisdatei: $r" }
           if ((Get-NetFirewallRule -DisplayName remotelyOxygen | Get-NetFirewallAddressFilter).RemoteAddress -notcontains '10.8.0.0/255.255.255.0') { throw 'Firewall nicht auf das Netz beschränkt' }
+          # Standardauswahl des Assistenten: Firewall für alle Quelladressen (Fehler in 0.4.0)
+          $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CONFIG=new /PORT=24445 /MERGETASKS=firewall /LOG=`"$env:RUNNER_TEMP\fw.log`"" -PassThru -Wait
+          if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\fw.log" -Tail 40; throw "Firewall für alle: Code $($p.ExitCode)" }
+          $ra = (Get-NetFirewallRule -DisplayName remotelyOxygen | Get-NetFirewallAddressFilter).RemoteAddress
+          if ($ra -notcontains 'Any') { throw "Firewall nicht für alle Quelladressen geöffnet: $ra" }
+          if (!(Get-ScheduledTask -TaskName remotelyOxygen -ErrorAction SilentlyContinue)) { throw 'Geplante Aufgabe fehlt nach Firewall-Installation' }
           $proc = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           Start-Sleep 2
           if ($proc.ExitCode -or (Test-Path "$app\oxygen-agent.exe") -or !(Test-Path $cfg)) { throw 'Fehler beim Entfernen' }

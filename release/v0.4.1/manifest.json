@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.4.1",
+  "channel": "stable",
+  "published": "2026-12-19T15:10:12Z",
+  "rollout": 100,
+  "notes": "remotelyOxygen 0.4.1 – Korrektur des Installers\n\n- Behoben: Mit der Standardauswahl „Windows-Firewall öffnen (alle Quelladressen)“ brach das Setup bei\n  „Einrichtungsschritt -Action Register … fehlgeschlagen (Code 1)“ ab; Agent und geplante Aufgabe wurden nicht eingerichtet.\n  Ursache: Das Hilfsskript wies dem geprüften Parameter -Firewall den Wert „Any“ zu, den die Prüfregel ablehnt.\n- Die Windows-CI installiert jetzt auch mit dieser Standardauswahl und prüft Firewall-Regel und geplante Aufgabe.\n\nWer 0.4.0 installieren wollte: einfach das Setup 0.4.1 ausführen – es setzt die abgebrochene Installation fort.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "918be9aa2dc8937224a9659521f66ec70f0b71013022dd772844e5d744c326b4",
+      "size": 9412756
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "88a5d90f859fa4d936ab3d607d891815cc72006d9c1d29f627ace6c4cd8b1d57",
+      "size": 8913044
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "a410679e25ed1674ce247ecf48478316c9b8d450bb6825db3c068d7949ec3ae8",
+      "size": 9946624
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "a15690632bbcab720f48b6651b7dea194b117b687764ca28c33e3dd8201e6b1a",
+      "size": 9263616
+    }
+  }
+}

@@ -114,10 +114,13 @@ switch ($Action) {
         if (-not (Test-Path -LiteralPath $Bin -PathType Leaf)) { throw "Programmdatei fehlt: $Bin" }
         Protect-Data
         if (-not $KeepFirewall) { Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule }
-        if ($OpenNetwork) { $Firewall = 'Any' }
-        if ($Firewall -and -not $KeepFirewall) {
+        # Eigene Variable: $Firewall hat eine Prüfregel (nur Netzadressen), die PowerShell bei jeder Zuweisung
+        # erneut anwendet – 'Any' direkt zuzuweisen, ließe das Skript abbrechen.
+        $remote = $Firewall
+        if ($OpenNetwork) { $remote = 'Any' }
+        if ($remote -and -not $KeepFirewall) {
             New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPort $Port -Program $Bin `
-                -RemoteAddress $Firewall -Action Allow -Profile Domain, Private | Out-Null
+                -RemoteAddress $remote -Action Allow -Profile Domain, Private | Out-Null
         }
 
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 `
