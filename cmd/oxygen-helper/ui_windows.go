@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/helper"
+	"github.com/MikailGtheG/remotelyOxygen/internal/trayicon"
 )
 
 var (
@@ -19,7 +20,6 @@ var (
 	procMessageBox   = u32.NewProc("MessageBoxW")
 	procCreateWindow = u32.NewProc("CreateWindowExW")
 	procDestroy      = u32.NewProc("DestroyWindow")
-	procLoadIcon     = u32.NewProc("LoadIconW")
 	procSetWndLong   = u32.NewProc("SetWindowLongPtrW")
 	procCallWndProc  = u32.NewProc("CallWindowProcW")
 	procGetMessage   = u32.NewProc("GetMessageW")
@@ -98,7 +98,8 @@ func runTray(s *helper.Server, srv *http.Server) {
 		select {} // ohne Fenster weiterarbeiten
 	}
 	defer procDestroy.Call(hwnd)
-	icon, _, _ := procLoadIcon.Call(0, 32517) // IDI_WINLOGO
+	icon, release := trayicon.Helper.Load()
+	defer release()
 	d := notifyData{window: hwnd, id: 1, flags: 7, code: 0x8010, icon: icon}
 	d.size = uint32(unsafe.Sizeof(d))
 	copy(d.tip[:], syscall.StringToUTF16("remotelyOxygen-Helfer – Dateizugriff für die Weboberfläche"))
