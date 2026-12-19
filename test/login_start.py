@@ -18,6 +18,8 @@ JSON = "application/json"
 
 
 def diagnose(status, methods, errors, visible):
+    if "modul" in errors:
+        return "JavaScript-Modul fehlt oder hat falschen MIME-Typ"
     for path in PRIVATE:
         if path in status and status[path][0] != 401:
             return f"{path} liefert ohne Sitzung HTTP {status[path][0]} statt 401"
@@ -71,10 +73,14 @@ def check(browser, port, scenario):
             return r.fulfill(status=204, body="")
         if path == "/":
             return r.fulfill(body=(WEB / "index.html").read_bytes(), content_type="text/html; charset=utf-8")
-        if path.startswith(("/js/", "/css/")):
+        if path.startswith(("/js/", "/css/", "/vendor/")):
+            if path.endswith(".mjs") and scenario == "ohne Module":
+                return r.fulfill(status=404, body="")
+            if path.endswith(".mjs") and scenario == "falscher Modultyp":
+                return r.fulfill(content_type="text/plain", body="")
             file = (WEB / path[1:]).resolve()
             if WEB in file.parents and file.is_file():
-                return r.fulfill(body=file.read_bytes(), content_type="text/javascript" if path.endswith(".js") else "text/css")
+                return r.fulfill(body=file.read_bytes(), content_type="text/javascript" if path.endswith((".js", ".mjs")) else "text/css")
         return r.fulfill(status=404, body="")
 
     def record(response):
@@ -82,10 +88,13 @@ def check(browser, port, scenario):
         if path in (*PRIVATE, METHODS):
             status[path] = (response.status, response.headers.get("content-type", ""))
             responses[path] = response
-        if path.endswith(".js") and response.status >= 400:
+        if path.endswith((".js", ".mjs")) and (
+            response.status >= 400 or response.headers.get("content-type", "").split(";")[0].strip().lower()
+            not in ("text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript")
+        ):
             errors.append("modul")
-            if not port:
-                print("Modul fehlt:", path)
+            if path in ("/vendor/xterm/xterm.mjs", "/vendor/xterm/addon-fit.mjs"):
+                print("Modul prüfen:", path, response.status, response.headers.get("content-type"))
 
     page.route("**/*", route)
     page.on("response", record)
@@ -124,6 +133,7 @@ def main():
             if args.port:
                 return int(bool(check(browser, args.port, "Testagent")))
             for case, expected in [
+                ("ohne Module", "JavaScript-Modul"), ("falscher Modultyp", "JavaScript-Modul"),
                 ("aktiv", ""), ("inaktiv", "Kennwortanmeldung deaktiviert"),
                 ("Text", "Content-Type"), ("fehlende Methode", "HTTP 404"),
                 ("fehlende Systeminfo", "/api/sys/info"),
