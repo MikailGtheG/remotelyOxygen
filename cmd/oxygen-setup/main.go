@@ -19,12 +19,18 @@ type options struct {
 	dir, network, info string
 	port, upload, days int
 	keep, check        bool
-	unlimited          bool
+	unlimited, all     bool
 }
 
 func (o options) listen() (string, []string, error) {
 	if o.port < 1 || o.port > 65535 || o.upload < 0 || o.upload > 1048576 || o.days < 0 || o.days > 3650 {
 		return "", nil, errors.New("Port, Dateigrenze oder Aufbewahrung ungültig")
+	}
+	if o.all {
+		if o.network != "" {
+			return "", nil, errors.New("Netz und alle Quelladressen schließen sich aus")
+		}
+		return net.JoinHostPort("", strconv.Itoa(o.port)), nil, nil
 	}
 	host := "127.0.0.1"
 	allow := []string{"127.0.0.1/32", "::1/128"}
@@ -137,7 +143,8 @@ func main() {
 	flag.StringVar(&o.dir, "data", "", "Datenverzeichnis")
 	flag.StringVar(&o.network, "network", "", "Freigegebene IP-Adresse oder CIDR")
 	flag.StringVar(&o.info, "info", "", "Ergebnis für das Setup")
-	flag.IntVar(&o.port, "port", 2000, "HTTPS-Port")
+	flag.BoolVar(&o.all, "all-addresses", false, "Alle Quelladressen zulassen")
+	flag.IntVar(&o.port, "port", 16500, "HTTPS-Port")
 	flag.IntVar(&o.upload, "upload", 0, "Uploadlimit in MiB (0 = unbegrenzt)")
 	flag.IntVar(&o.days, "days", 90, "Protokollaufbewahrung in Tagen")
 	flag.BoolVar(&o.unlimited, "unlimited", false, "Nur das bisherige Uploadlimit aufheben")

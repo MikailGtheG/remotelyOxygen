@@ -157,9 +157,7 @@ func New() (Desktop, error) {
 	}
 	d := &winDesktop{}
 	d.geometry()
-	if d.vw <= 0 || d.vh <= 0 {
-		return nil, errors.New("keine Bildschirmgröße ermittelbar")
-	}
+	// Auch ohne aktive Anzeige starten. Bei jedem Abruf die Geometrie neu lesen.
 	return d, nil
 }
 

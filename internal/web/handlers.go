@@ -6,12 +6,14 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
 	"github.com/MikailGtheG/remotelyOxygen/internal/config"
+	"github.com/MikailGtheG/remotelyOxygen/internal/remote"
 	"github.com/MikailGtheG/remotelyOxygen/internal/term"
 	"github.com/MikailGtheG/remotelyOxygen/internal/wsock"
 )
@@ -173,7 +175,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess *auth
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	feat := map[string]any{"remote": s.remote != nil}
+	feat := map[string]any{"remote": s.remote.Available()}
 	if sess.Guest {
 		feat["guest"] = true
 		feat["control"] = sess.GuestControl
@@ -185,6 +187,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 	}
 	if s.remote != nil {
 		feat["screens"] = s.remote.Info()
+		feat["displayAvailable"] = s.remote.Available()
 	}
 	writeJSON(w, map[string]any{"name": sess.Name, "source": sess.Source, "role": sess.Role, "csrf": sess.CSRF,
 		"version": s.o.Version, "features": feat})
@@ -223,12 +226,17 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
+	if !s.remote.Available() {
+		http.Error(w, "Keine aktive Windows-Anzeige", http.StatusServiceUnavailable)
+		return
+	}
+	defer s.trackRemote(sess.Name)()
 	s.notifyRemote(sess)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stop := context.AfterFunc(sess.Context(), cancel)
 	defer stop()
-	s.remote.Stream(w, r.WithContext(ctx))
+	s.remote.Stream(w, r.WithContext(ctx), sess.ID)
 }
 
 // notifyRemote: Hinweis auf dem Bildschirm des Rechners (Einstellung „Benutzer benachrichtigen“),
@@ -251,7 +259,7 @@ func (s *Server) notifyRemote(sess *auth.Session) {
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	if s.remote == nil {
+	if !s.remote.Available() {
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
@@ -267,10 +275,11 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	}
 	// Host-Bildschirmüberwachung: auch Admins können bewusst nur zusehen (?view=1)
 	viewOnly := (sess.Role != config.RoleAdmin && !(sess.Guest && sess.GuestControl)) || r.URL.Query().Get("view") == "1"
+	defer s.trackRemote(sess.Name)()
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()
-	s.remote.Input(ws, viewOnly)
+	s.remote.Input(ws, viewOnly, sess.ID)
 	s.o.Audit.Write("remote.end", sess.Name, ip, map[string]string{"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
 
@@ -281,4 +290,48 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		n = 50
 	}
 	writeJSON(w, s.o.Audit.Recent(n, r.URL.Query().Get("prefix")))
+}
+
+// Bild und Eingaben desselben Kontos werden im lokalen Status zusammengefasst.
+func (s *Server) trackRemote(name string) func() {
+	s.notifyMu.Lock()
+	if s.watchers == nil {
+		s.watchers = make(map[string]int)
+	}
+	s.watchers[name]++
+	s.notifyMu.Unlock()
+	return func() {
+		s.notifyMu.Lock()
+		defer s.notifyMu.Unlock()
+		if s.watchers[name]--; s.watchers[name] <= 0 {
+			delete(s.watchers, name)
+		}
+	}
+}
+
+func (s *Server) RemoteUsers() []string {
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+	names := make([]string, 0, len(s.watchers))
+	for name := range s.watchers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (s *Server) handleAnnotation(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if s.remote == nil {
+		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
+		return
+	}
+	var a remote.Annotation
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&a) != nil || dec.Decode(new(any)) != io.EOF || !s.remote.Annotate(sess.ID, a) {
+		http.Error(w, "Ungültige Markierung oder Zeichenfläche voll", http.StatusBadRequest)
+		return
+	}
+	s.o.Audit.Write("remote.annotation", sess.Name, clientIP(r), map[string]string{"tool": a.Tool})
+	ok(w)
 }

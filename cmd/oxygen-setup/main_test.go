@@ -103,3 +103,15 @@ func TestNetwork(t *testing.T) {
 		}
 	}
 }
+
+func TestAllAddresses(t *testing.T) {
+	o := options{port: 16500, all: true}
+	addr, rules, err := o.listen()
+	if err != nil || addr != ":16500" || len(rules) != 0 {
+		t.Fatal(addr, rules, err)
+	}
+	o.network = "192.0.2.0/24"
+	if _, _, err := o.listen(); err == nil {
+		t.Fatal("Widersprüchliche Netzangaben akzeptiert")
+	}
+}

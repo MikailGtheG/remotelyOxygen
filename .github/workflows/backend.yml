@@ -1,7 +1,7 @@
 name: Backend und Integration
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'agent/codex/**']
   push:
     branches: [main]
 permissions:
@@ -45,4 +45,5 @@ jobs:
         with:
           go-version: '1.24.7'
           cache: false
+      - run: go test -run "^TestWindowsDrive$" ./internal/files
       - run: go test -timeout 120s ./internal/auth ./internal/web ./internal/update ./internal/desktop ./internal/sys ./internal/term

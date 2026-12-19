@@ -19,9 +19,10 @@ import (
 )
 
 type Remote struct {
-	d    desktop.Desktop
-	cap  *desktop.Capturer
-	inMu sync.Mutex // Eingaben mehrerer Viewer nacheinander ausführen
+	d     desktop.Desktop
+	cap   *desktop.Capturer
+	board board
+	inMu  sync.Mutex // Eingaben mehrerer Viewer nacheinander ausführen
 }
 
 func New(d desktop.Desktop) *Remote { return &Remote{d: d, cap: desktop.NewCapturer(d)} }
@@ -34,6 +35,15 @@ func intParam(s string, def, lo, hi int) int {
 	return max(lo, min(hi, n))
 }
 
+// Available wird erneut abgefragt, wenn Windows nach dem Start eine Anzeige erkennt.
+func (rm *Remote) Available() bool {
+	if rm == nil {
+		return false
+	}
+	w, h, _, _ := rm.d.Screens()
+	return w > 0 && h > 0
+}
+
 // Info: Bildschirmgrößen für den Viewer.
 func (rm *Remote) Info() map[string]int {
 	vw, vh, pw, ph := rm.d.Screens()
@@ -44,11 +54,20 @@ var crcTable = crc32.MakeTable(crc32.Castagnoli)
 
 // Stream liefert multipart/x-mixed-replace mit JPEG-Bildern. Unveränderte Bilder werden höchstens
 // alle 2 s wiederholt.
-func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request) {
+func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string) {
 	q := r.URL.Query()
 	fps := intParam(q.Get("fps"), 15, 1, 30)
 	quality := intParam(q.Get("q"), 70, 20, 95)
 	pct := intParam(q.Get("scale"), 100, 25, 100)
+	width, height := 0, 0
+	if q.Has("width") || q.Has("height") {
+		width = intParam(q.Get("width"), 0, 0, 4096)
+		height = intParam(q.Get("height"), 0, 0, 4096)
+		if min(width, height) < 64 || width*height > 3840*2160 {
+			http.Error(w, "Ungültige Bildgröße", http.StatusBadRequest)
+			return
+		}
+	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "Streaming nicht unterstützt", http.StatusInternalServerError)
@@ -64,6 +83,7 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request) {
 	interval := time.Second / time.Duration(fps)
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
+	var lastVersion uint64
 	var lastSum uint32
 	var lastSent time.Time
 	var buf bytes.Buffer
@@ -78,16 +98,26 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request) {
 		}
 		img, _, err := rm.cap.Get(interval / 2)
 		if err != nil || img == nil {
+			if !rm.Available() {
+				return
+			}
 			continue
 		}
 		sum := crc32.Checksum(img.Pix, crcTable)
-		changed := sum != lastSum
+		marks, version := rm.board.snapshot(viewer, time.Now())
+		changed := sum != lastSum || version != lastVersion
+		lastVersion = version
 		if !changed && !repeat && time.Since(lastSent) < 2*time.Second {
 			continue
 		}
 		repeat = changed
 		buf.Reset()
-		if err := jpeg.Encode(&buf, desktop.Scale(img, pct), &jpeg.Options{Quality: quality}); err != nil {
+		if width > 0 {
+			img = desktop.Resize(img, width, height)
+		} else {
+			img = desktop.Scale(img, pct)
+		}
+		if err := jpeg.Encode(&buf, overlay(img, marks), &jpeg.Options{Quality: quality}); err != nil {
 			continue
 		}
 		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
@@ -121,7 +151,7 @@ type inputMsg struct {
 
 // Input verarbeitet Eingaben über eine bereits geprüfte WebSocket-Verbindung.
 // viewOnly: nur Bild, keine Eingaben (Rolle "view").
-func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool) {
+func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string) {
 	info, _ := json.Marshal(map[string]any{"t": "hi", "screens": rm.Info(), "viewOnly": viewOnly})
 	_ = ws.WriteText(string(info))
 
@@ -156,6 +186,9 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool) {
 		if viewOnly || json.Unmarshal(raw, &m) != nil {
 			continue
 		}
+		if !rm.Available() {
+			return
+		}
 		if m.T == "rel" {
 			release()
 			continue
@@ -164,6 +197,11 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool) {
 		switch m.T {
 		case "m":
 			rm.move(m)
+			if m.Iw > 0 && m.Ih > 0 && m.Iw <= 1<<20 && m.Ih <= 1<<20 {
+				x := min(max(0, m.X), m.Iw-1) * 10000 / max(1, m.Iw-1)
+				y := min(max(0, m.Y), m.Ih-1) * 10000 / max(1, m.Ih-1)
+				rm.board.put(viewer, Annotation{Tool: "cursor", X: x, Y: y}, time.Now())
+			}
 		case "d", "u":
 			if m.B >= 0 && m.B <= 2 {
 				down := m.T == "d"

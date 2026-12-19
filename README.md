@@ -52,10 +52,12 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 
 ### Windows (grafischer Installer)
 
+Im Windows-Testbuild öffnet das Symbol im Infobereich ein Menü für Status, Neustart und Beenden. Solange Bild oder Eingabe verbunden sind, bleibt am oberen Bildschirmrand ein Hinweis mit den Kontonamen sichtbar. Der Agent läuft in der angemeldeten Windows-Sitzung. Für einen Build ohne Konsolenfenster beim Linken des Agenten `-H=windowsgui` angeben.
+
 1. Aus den [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) **remotelyOxygen-Setup.exe** laden und den SHA-256-Wert mit `remotelyOxygen-Setup.exe.sha256` vergleichen (`Get-FileHash .\remotelyOxygen-Setup.exe`). Das Setup enthält genau die Programme, die gegen das signierte `manifest.json` geprüft wurden. Eine Authenticode-Signatur hat es noch nicht, deshalb warnt SmartScreen beim ersten Start.
 2. Setup starten und die Administratorabfrage bestätigen. Es wählt automatisch x64 oder ARM64.
-3. **Zugriff:** „Nur dieser Computer“ (Standard) oder zusätzlich eine IP-Adresse bzw. ein Netz wie `192.168.1.0/24`. Auf Wunsch öffnet das Setup die Windows-Firewall nur für dieses Netz.
-4. **Verbindung** – HTTPS-Port wählen (Standard 2000) und Aufbewahrung des Audit-Protokolls festlegen. Bei Erstinstallation und Neukonfiguration sind Uploads unbegrenzt.
+3. Bei einer Neuinstallation oder Neukonfiguration ist die Anmeldung für alle Quelladressen erreichbar, soweit die Firewall es erlaubt. Bei Bedarf unter Sicherheit den IP-Filter setzen. Die Firewall-Option ist standardmäßig aus.
+4. **Verbindung** – HTTPS-Port wählen (Standard 16500) und Aufbewahrung des Audit-Protokolls festlegen. Bei Erstinstallation und Neukonfiguration sind Uploads unbegrenzt.
 5. Das Setup prüft vor dem Öffnen die lokale HTTPS-Verbindung: Der Agent muss genau mit dem konfigurierten Zertifikat antworten (Byte-Vergleich, funktioniert auch mit eigenem Zertifikat ohne `127.0.0.1` als Namen). Schlägt das fehl, endet das Setup mit Code 10 und nennt die Ursache. Startmenü und Desktop verwenden den gewählten Port. Auf der Abschlussseite stehen Adresse und SHA-256-Fingerabdruck des Zertifikats. Beim ersten Öffnen im Browser vergleichen, dann mit einem Konto der Gruppe **Administratoren** anmelden.
 
 Was das Setup einrichtet:
@@ -65,12 +67,12 @@ Was das Setup einrichtet:
 | Programm | `C:\Program Files\remotelyOxygen\oxygen-agent.exe` |
 | Daten | `C:\ProgramData\remotelyOxygen` (Konfiguration, Zertifikat, Audit-Log) – nur SYSTEM, Administratoren und der installierende Benutzer, gesetzt bevor der Schlüssel entsteht |
 | Start | geplante Aufgabe `remotelyOxygen`: bei Anmeldung des Benutzers, höchste Rechte, Neustart bei Absturz. Darüber startet sich der Agent auch nach Updates neu. |
-| Firewall | nur auf Wunsch, nur für den Port, nur für `oxygen-agent.exe`, nur für das freigegebene Netz |
+| Firewall | nur auf Wunsch, nur für den Port, nur für `oxygen-agent.exe`, private und Domänennetze, alle Quelladressen |
 
 **Port oder Netz ändern:** Setup erneut starten und „neu festlegen“ wählen. Der laufende Agent wird beendet, Zertifikat und Anmelderegeln bleiben, danach startet er neu. „Beibehalten“ aktualisiert nur das Programm. Mit „Nur das Uploadlimit aufheben“ bleiben alle anderen Einstellungen erhalten.
 **Deinstallieren** (Windows-Einstellungen → Apps) entfernt Programm, Aufgabe und Firewall-Regel. Die Daten in `C:\ProgramData\remotelyOxygen` bleiben, damit eine Neuinstallation Zertifikat und Einstellungen wiederfindet.
 
-Ohne Oberfläche, z. B. für Softwareverteilung: `remotelyOxygen-Setup.exe /VERYSILENT` (nur lokaler Zugriff, Port 2000, bei vorhandener Konfiguration bleibt sie unverändert) oder das Skript:
+Ohne Oberfläche, z. B. für Softwareverteilung: `remotelyOxygen-Setup.exe /VERYSILENT` (alle Quelladressen, Port 16500, ohne Firewall-Freigabe, bei vorhandener Konfiguration bleibt sie unverändert) oder das Skript:
 
 ```powershell
 # PowerShell als Administrator, im Ordner mit oxygen-agent-windows-amd64.exe und install.ps1:
@@ -93,7 +95,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now oxygen-agent
 
 | Schlüssel | Bedeutung |
 |---|---|
-| `listen` | Adresse und Port, Standard `:2000` |
+| `listen` | Adresse und Port, Windows-EXE `:16500`, ohne Setup `:2000` |
 | `access` | Regeln: `{"sid": "S-1-5-32-544", "role": "admin"}` (Windows-Gruppe/-Konto) oder `{"group": "…", "role": "view"}` (OIDC-Gruppe). Ohne passende Regel gibt es keinen Zugang. |
 | `oidc` | `issuer`, `client_id`, `client_secret`, `redirect_url` (`https://<rechner>:2000/auth/oidc/callback`), `groups_claim`, `display_name` |
 | `windows_auth` | `false` schaltet die Windows-Anmeldung ab (nur SSO) |
