@@ -23,8 +23,41 @@ jobs:
           python3 -m venv /tmp/oxy-env
           . /tmp/oxy-env/bin/activate
           python3 -m pip install playwright
+          python3 -I test/login_start.py
           gofmt -d .
           GOOS=windows GOARCH=arm64 go vet ./...
+          # Der Browser fragt den lokalen Helfer auch ohne Kopplung ab.
+          data=$(mktemp -d)
+          agent=""
+          helper=""
+          cleanup() {
+            for pid in "$agent" "$helper"; do
+              if [ -n "$pid" ]; then
+                kill "$pid" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+              fi
+            done
+            rm -rf "$data"
+          }
+          trap cleanup EXIT
+          go build -o "$data/oxygen-helper" ./cmd/oxygen-helper
+          "$data/oxygen-helper" -data "$data/helper" &
+          helper=$!
+          go build -tags oxyfake -o "$data/test-agent" ./cmd/oxygen-agent
+          # Dieselbe Prüfung mit den tatsächlich eingebetteten Dateien des Testbuilds.
+          "$data/test-agent" -data "$data" -init >/dev/null
+          OXY_TEST_USERS="test:$(openssl rand -hex 24):S-1-5-21-9" "$data/test-agent" -data "$data" -listen 127.0.0.1:18510 &
+          agent=$!
+          for i in {1..50}; do
+            kill -0 "$agent"
+            if curl -ksf --max-time 1 https://127.0.0.1:18510/ -o /dev/null; then break; fi
+            sleep 0.2
+          done
+          python3 -I test/login_start.py --port 18510
+          kill "$agent"
+          wait "$agent" || true
+          agent=""
+          kill -0 "$helper"
           sh build.sh
   race:
     runs-on: ubuntu-latest
