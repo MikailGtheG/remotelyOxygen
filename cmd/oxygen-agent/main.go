@@ -29,6 +29,10 @@ import (
 // version wird beim Release-Build per -ldflags "-X main.version=…" gesetzt.
 var version = "0.2.0-dev"
 
+var runAgent = func(srv *http.Server, ln net.Listener, _ *web.Server) {
+	log.Fatal(srv.ServeTLS(ln, "", ""))
+}
+
 func main() {
 	// Neustart-Hilfe nach einem Update (Windows): läuft getrennt vom alten Prozess, bevor irgendetwas anderes passiert.
 	if len(os.Args) > 2 && os.Args[1] == "-update-restart" {
@@ -151,5 +155,5 @@ func main() {
 		log.Fatalf("Port %s: %v", cfg.Listen, err)
 	}
 	log.Printf("remotelyOxygen %s auf https://%s – Zertifikat SHA-256 %s", version, cfg.Listen, fp)
-	log.Fatal(srv.ServeTLS(ln, "", ""))
+	runAgent(srv, ln, ws)
 }

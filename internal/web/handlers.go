@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -223,6 +224,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
+	defer s.trackRemote(sess.Name)()
 	s.notifyRemote(sess)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -267,6 +269,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	}
 	// Host-Bildschirmüberwachung: auch Admins können bewusst nur zusehen (?view=1)
 	viewOnly := (sess.Role != config.RoleAdmin && !(sess.Guest && sess.GuestControl)) || r.URL.Query().Get("view") == "1"
+	defer s.trackRemote(sess.Name)()
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()
@@ -281,4 +284,32 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		n = 50
 	}
 	writeJSON(w, s.o.Audit.Recent(n, r.URL.Query().Get("prefix")))
+}
+
+// Bild und Eingaben desselben Kontos werden im lokalen Status zusammengefasst.
+func (s *Server) trackRemote(name string) func() {
+	s.notifyMu.Lock()
+	if s.watchers == nil {
+		s.watchers = make(map[string]int)
+	}
+	s.watchers[name]++
+	s.notifyMu.Unlock()
+	return func() {
+		s.notifyMu.Lock()
+		defer s.notifyMu.Unlock()
+		if s.watchers[name]--; s.watchers[name] <= 0 {
+			delete(s.watchers, name)
+		}
+	}
+}
+
+func (s *Server) RemoteUsers() []string {
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+	names := make([]string, 0, len(s.watchers))
+	for name := range s.watchers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }

@@ -75,6 +75,7 @@ type Server struct {
 	invites  *inviteStore
 	notifyMu sync.Mutex
 	notified map[string]time.Time
+	watchers map[string]int
 }
 
 func New(o Options) *Server {

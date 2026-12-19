@@ -1,7 +1,7 @@
 name: Backend und Integration
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'agent/codex/**']
   push:
     branches: [main]
 permissions:
