@@ -8,6 +8,22 @@ import (
 
 // Desktop ist die Plattform-Schnittstelle. Koordinaten sind Pixel relativ zur linken oberen Ecke
 // des aufgenommenen (virtuellen) Bildschirms.
+// Mode ist eine Bildschirmauflösung des Hauptbildschirms.
+type Mode struct {
+	W  int `json:"w"`
+	H  int `json:"h"`
+	Hz int `json:"hz,omitempty"`
+}
+
+// Moder ist optional: Desktops, die die Auflösung des Hauptbildschirms vorübergehend ändern können
+// (Windows: ChangeDisplaySettingsEx ohne Registry-Eintrag, wie RA). RestoreMode stellt die in Windows
+// eingestellte Auflösung wieder her.
+type Moder interface {
+	Modes() (current Mode, all []Mode, err error)
+	SetMode(m Mode) error
+	RestoreMode() error
+}
+
 type Desktop interface {
 	// Capture liefert ein Bild des gesamten Bildschirms inklusive Mauszeiger.
 	Capture() (*image.RGBA, error)
@@ -61,6 +77,13 @@ func (c *Capturer) Get(maxAge time.Duration) (*image.RGBA, time.Time, error) {
 }
 
 // Size liefert die aktuelle Bildschirmgröße (aus der letzten Aufnahme, notfalls neu aufgenommen).
+// Reset verwirft das zwischengespeicherte Bild (nach einer Auflösungsänderung).
+func (c *Capturer) Reset() {
+	c.mu.Lock()
+	c.last = nil
+	c.mu.Unlock()
+}
+
 func (c *Capturer) Size() (int, int) {
 	img, _, err := c.Get(2 * time.Second)
 	if err != nil || img == nil {

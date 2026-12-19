@@ -64,7 +64,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Konfiguration:", err)
 		os.Exit(1)
 	}
-	if lf, err := os.OpenFile(filepath.Join(cfg.Dir, "agent.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+	logPath := filepath.Join(cfg.Dir, "agent.log")
+	// Log klein halten: über 10 MB wird es beim Start zu agent.log.1 (ein älterer Stand wird ersetzt)
+	if st, err := os.Stat(logPath); err == nil && st.Size() > 10<<20 {
+		_ = os.Rename(logPath, logPath+".1")
+	}
+	if lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, lf))
 	}
 	if *listen != "" {

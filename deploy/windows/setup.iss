@@ -36,7 +36,7 @@ LicenseFile=..\..\LICENSE
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [Tasks]
-Name: "firewall"; Description: "Firewall für private und Domänennetze öffnen (alle Quelladressen)"; Flags: unchecked; Check: CanSetFirewall
+Name: "firewall"; Description: "Windows-Firewall für private und Domänennetze öffnen (alle Quelladressen)"; Check: CanSetFirewall
 Name: "desktop"; Description: "Verknüpfung zur Weboberfläche auf dem Desktop"; Flags: unchecked
 
 [Files]

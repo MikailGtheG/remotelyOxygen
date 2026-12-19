@@ -1,20 +1,42 @@
 package remote
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
+	"sort"
 	"sync"
 	"time"
 )
 
-// Alle Koordinaten beziehen sich auf den Bereich 0 bis 10000.
+// Gemeinsame Markierungen im Bildstrom: Mauszeiger anderer Fernbediener, Laserpointer und Whiteboard.
+// Alle Koordinaten liegen im Bereich 0 bis 10000 (unabhängig von Auflösung und Skalierung).
+
+const (
+	maxStrokes   = 256 // Whiteboard-Striche insgesamt
+	maxPoints    = 512 // Punkte je Strich
+	strokeLife   = 10 * time.Minute
+	pointerLife  = 3 * time.Second
+	boardMaxMark = maxStrokes + 64 // Striche + Zeiger/Laser aller Teilnehmer
+)
+
+// Annotation ist eine Markierung. Ein Strich kommt entweder als Linie (x,y → toX,toY) oder als Punktliste (pts).
 type Annotation struct {
-	Tool string `json:"tool"`
-	X    int    `json:"x"`
-	Y    int    `json:"y"`
-	ToX  int    `json:"toX"`
-	ToY  int    `json:"toY"`
+	Tool string   `json:"tool"`
+	X    int      `json:"x"`
+	Y    int      `json:"y"`
+	ToX  int      `json:"toX"`
+	ToY  int      `json:"toY"`
+	Pts  [][2]int `json:"pts,omitempty"`
+}
+
+// Peer: Teilnehmer der Fernsteuerung mit seiner Farbe (für die Legende im Browser).
+type Peer struct {
+	ID    string `json:"-"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
+	Me    bool   `json:"me,omitempty"`
 }
 
 type mark struct {
@@ -28,6 +50,89 @@ type board struct {
 	mu      sync.Mutex
 	items   []mark
 	version uint64
+	colors  map[string]color.RGBA // Farbe je Sitzung, solange sie verbunden ist
+	names   map[string]string
+	refs    map[string]int
+}
+
+// Gut unterscheidbar auf hellem und dunklem Desktop.
+var palette = [...]color.RGBA{{255, 75, 75, 255}, {30, 200, 255, 255}, {255, 213, 30, 255}, {178, 95, 255, 255}, {48, 235, 122, 255}, {255, 135, 32, 255}}
+
+func hexColor(c color.RGBA) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+
+// inkLocked vergibt jeder Sitzung eine feste Farbe, möglichst eine noch freie.
+func (b *board) inkLocked(owner string) color.RGBA {
+	if c, ok := b.colors[owner]; ok {
+		return c
+	}
+	if b.colors == nil {
+		b.colors = map[string]color.RGBA{}
+	}
+	used := map[color.RGBA]bool{}
+	for _, c := range b.colors {
+		used[c] = true
+	}
+	c := palette[len(b.colors)%len(palette)]
+	for _, p := range palette {
+		if !used[p] {
+			c = p
+			break
+		}
+	}
+	b.colors[owner] = c
+	return c
+}
+
+// join meldet eine Verbindung an (Bild oder Eingabe). Die Farbe bleibt, bis die letzte Verbindung der Sitzung endet.
+func (b *board) join(owner, name string) func() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.refs == nil {
+		b.refs, b.names = map[string]int{}, map[string]string{}
+	}
+	b.refs[owner]++
+	b.names[owner] = name
+	b.inkLocked(owner)
+	b.version++
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.refs[owner]--; b.refs[owner] > 0 {
+			return
+		}
+		delete(b.refs, owner)
+		delete(b.names, owner)
+		delete(b.colors, owner)
+		// Zeiger und Laser der Sitzung sofort entfernen, Whiteboard-Striche bleiben bis zum Ablauf
+		out := b.items[:0]
+		for _, m := range b.items {
+			if m.owner != owner || m.Tool == "pen" {
+				out = append(out, m)
+			}
+		}
+		clear(b.items[len(out):])
+		b.items = out
+		b.version++
+	}
+}
+
+func (b *board) peers(viewer string) []Peer {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]Peer, 0, len(b.refs))
+	for id := range b.refs {
+		out = append(out, Peer{ID: id, Name: b.names[id], Color: hexColor(b.colors[id]), Me: id == viewer})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Me != out[j].Me {
+			return out[i].Me
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
 }
 
 func (b *board) prune(now time.Time) {
@@ -44,65 +149,90 @@ func (b *board) prune(now time.Time) {
 	b.items = out
 }
 
+func inRange(v ...int) bool {
+	for _, x := range v {
+		if x < 0 || x > 10000 {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *board) put(owner string, a Annotation, now time.Time) bool {
-	if owner == "" || min(a.X, a.Y, a.ToX, a.ToY) < 0 || max(a.X, a.Y, a.ToX, a.ToY) > 10000 {
+	if owner == "" || !inRange(a.X, a.Y, a.ToX, a.ToY) || len(a.Pts) > maxPoints {
 		return false
+	}
+	for _, p := range a.Pts {
+		if !inRange(p[0], p[1]) {
+			return false
+		}
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.prune(now)
-	duration := 10 * time.Minute
+	life := strokeLife
 	switch a.Tool {
 	case "clear":
 		clear(b.items)
 		b.items = nil
 		b.version++
 		return true
+	case "undo": // letzten eigenen Strich entfernen
+		for i := len(b.items) - 1; i >= 0; i-- {
+			if b.items[i].owner == owner && b.items[i].Tool == "pen" {
+				b.items = append(b.items[:i], b.items[i+1:]...)
+				b.version++
+				return true
+			}
+		}
+		return true
 	case "pen":
-		if len(b.items) >= 512 {
+		if len(a.Pts) == 0 {
+			a.Pts = [][2]int{{a.X, a.Y}, {a.ToX, a.ToY}}
+		}
+		strokes := 0
+		for _, m := range b.items {
+			if m.Tool == "pen" {
+				strokes++
+			}
+		}
+		if strokes >= maxStrokes {
 			return false
 		}
 	case "cursor", "laser":
-		duration = 3 * time.Second
+		life = pointerLife
+		a.Pts = nil
 	default:
 		return false
 	}
-	palette := [...]color.RGBA{{255, 75, 75, 255}, {30, 200, 255, 255}, {255, 213, 30, 255}, {178, 95, 255, 255}, {48, 235, 122, 255}, {255, 135, 32, 255}}
-	used := make(map[color.RGBA]bool)
-	var ink color.RGBA
-	for i, m := range b.items {
-		used[m.ink] = true
-		if m.owner == owner {
-			ink = m.ink
-			if a.Tool != "pen" && m.Tool == a.Tool {
-				b.items[i] = mark{a, owner, ink, now.Add(duration)}
+	ink := b.inkLocked(owner)
+	if a.Tool != "pen" { // Zeiger und Laser: je Sitzung nur eine Position
+		for i, m := range b.items {
+			if m.owner == owner && m.Tool == a.Tool {
+				b.items[i] = mark{a, owner, ink, now.Add(life)}
 				b.version++
 				return true
 			}
 		}
 	}
-	if len(b.items) >= 544 {
+	if len(b.items) >= boardMaxMark {
 		return false
 	}
-	if ink.A == 0 {
-		for _, c := range palette {
-			if !used[c] {
-				ink = c
-				break
-			}
-		}
-		if ink.A == 0 {
-			ink = palette[len(used)%len(palette)]
-		}
-	}
-	b.items = append(b.items, mark{a, owner, ink, now.Add(duration)})
+	b.items = append(b.items, mark{a, owner, ink, now.Add(life)})
 	b.version++
 	return true
 }
 
+// Annotate: Whiteboard, Laser, Rückgängig und Löschen. Mauszeiger setzt nur die Eingabe selbst.
 func (rm *Remote) Annotate(owner string, a Annotation) bool {
 	return a.Tool != "cursor" && rm.board.put(owner, a, time.Now())
 }
+
+// Join meldet einen Teilnehmer an; der Rückgabewert meldet ihn wieder ab.
+func (rm *Remote) Join(owner, name string) func() { return rm.board.join(owner, name) }
+
+// Peers liefert alle verbundenen Teilnehmer mit Farbe, der eigene zuerst.
+func (rm *Remote) Peers(viewer string) []Peer { return rm.board.peers(viewer) }
 
 func (b *board) snapshot(viewer string, now time.Time) ([]mark, uint64) {
 	b.mu.Lock()
@@ -110,7 +240,7 @@ func (b *board) snapshot(viewer string, now time.Time) ([]mark, uint64) {
 	b.prune(now)
 	var result []mark
 	for _, m := range b.items {
-		if m.Tool != "cursor" || m.owner != viewer {
+		if m.Tool != "cursor" || m.owner != viewer { // den eigenen Zeiger zeigt der Browser selbst
 			result = append(result, m)
 		}
 	}
@@ -124,35 +254,49 @@ func overlay(src *image.RGBA, marks []mark) *image.RGBA {
 	r := src.Bounds()
 	dst := image.NewRGBA(r)
 	draw.Draw(dst, r, src, r.Min, draw.Src)
+	px := func(v int) int { return r.Min.X + v*(r.Dx()-1)/10000 }
+	py := func(v int) int { return r.Min.Y + v*(r.Dy()-1)/10000 }
+	set := func(x, y int, c color.RGBA) {
+		if (image.Point{x, y}).In(r) {
+			dst.SetRGBA(x, y, c)
+		}
+	}
+	// Linienstärke wächst mit dem Bild, damit Striche auch in kleinen Vorschauen sichtbar bleiben
+	w := max(2, r.Dx()/800)
 	for _, m := range marks {
-		x, y := r.Min.X+m.X*(r.Dx()-1)/10000, r.Min.Y+m.Y*(r.Dy()-1)/10000
+		x, y := px(m.X), py(m.Y)
 		switch m.Tool {
-		case "cursor":
+		case "cursor": // Pfeil in der Farbe des Teilnehmers mit schwarzem Rand
 			for i := 0; i < 19; i++ {
 				for j := 0; j <= min(i, 12); j++ {
 					c := m.ink
 					if i == j || j == 0 || i == 18 {
 						c = color.RGBA{0, 0, 0, 255}
 					}
-					dst.SetRGBA(x+j, y+i, c)
+					set(x+j, y+i, c)
 				}
 			}
-		case "laser":
+		case "laser": // Punkt mit Ring
 			for i := -9; i <= 9; i++ {
 				for j := -9; j <= 9; j++ {
 					if d := i*i + j*j; d <= 9 || (d >= 49 && d <= 81) {
-						dst.SetRGBA(x+i, y+j, m.ink)
+						set(x+i, y+j, m.ink)
 					}
 				}
 			}
 		case "pen":
-			dx, dy := r.Min.X+m.ToX*(r.Dx()-1)/10000-x, r.Min.Y+m.ToY*(r.Dy()-1)/10000-y
-			n := max(1, dx, -dx, dy, -dy)
-			for i := 0; i <= n; i++ {
-				px, py := x+i*dx/n, y+i*dy/n
-				dst.SetRGBA(px, py, m.ink)
-				dst.SetRGBA(px+1, py, m.ink)
-				dst.SetRGBA(px, py+1, m.ink)
+			for k := 1; k < len(m.Pts); k++ {
+				x0, y0 := px(m.Pts[k-1][0]), py(m.Pts[k-1][1])
+				dx, dy := px(m.Pts[k][0])-x0, py(m.Pts[k][1])-y0
+				n := max(1, dx, -dx, dy, -dy)
+				for i := 0; i <= n; i++ {
+					cx, cy := x0+i*dx/n, y0+i*dy/n
+					for a := 0; a < w; a++ {
+						for b := 0; b < w; b++ {
+							set(cx+a, cy+b, m.ink)
+						}
+					}
+				}
 			}
 		}
 	}

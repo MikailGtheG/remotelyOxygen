@@ -175,7 +175,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess *auth
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	feat := map[string]any{"remote": s.remote.Available()}
+	feat := map[string]any{"remote": s.remote != nil}
 	if sess.Guest {
 		feat["guest"] = true
 		feat["control"] = sess.GuestControl
@@ -188,6 +188,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 	if s.remote != nil {
 		feat["screens"] = s.remote.Info()
 		feat["displayAvailable"] = s.remote.Available()
+		feat["modes"] = s.remote.CanChangeMode()
 	}
 	writeJSON(w, map[string]any{"name": sess.Name, "source": sess.Source, "role": sess.Role, "csrf": sess.CSRF,
 		"version": s.o.Version, "features": feat})
@@ -236,7 +237,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 	defer cancel()
 	stop := context.AfterFunc(sess.Context(), cancel)
 	defer stop()
-	s.remote.Stream(w, r.WithContext(ctx), sess.ID)
+	s.remote.Stream(w, r.WithContext(ctx), sess.ID, sess.Name)
 }
 
 // notifyRemote: Hinweis auf dem Bildschirm des Rechners (Einstellung „Benutzer benachrichtigen“),
@@ -279,7 +280,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()
-	s.remote.Input(ws, viewOnly, sess.ID)
+	s.remote.Input(ws, viewOnly, sess.ID, sess.Name)
 	s.o.Audit.Write("remote.end", sess.Name, ip, map[string]string{"seconds": strconv.Itoa(int(time.Since(start).Seconds()))})
 }
 
@@ -332,6 +333,54 @@ func (s *Server) handleAnnotation(w http.ResponseWriter, r *http.Request, sess *
 		http.Error(w, "Ungültige Markierung oder Zeichenfläche voll", http.StatusBadRequest)
 		return
 	}
-	s.o.Audit.Write("remote.annotation", sess.Name, clientIP(r), map[string]string{"tool": a.Tool})
+	if a.Tool == "clear" { // Zeichnen selbst ist keine Systemänderung; nur das Löschen für alle wird festgehalten
+		s.o.Audit.Write("remote.annotation", sess.Name, clientIP(r), map[string]string{"tool": a.Tool})
+	}
+	ok(w)
+}
+
+// GET /api/remote/modes: aktuelle und wählbare Auflösungen des Hauptbildschirms.
+func (s *Server) handleModes(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if s.remote == nil {
+		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
+		return
+	}
+	cur, all, changed, err := s.remote.Modes()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotImplemented)
+		return
+	}
+	writeJSON(w, map[string]any{"current": cur, "modes": all, "changed": changed})
+}
+
+// POST /api/remote/mode {"w":1280,"h":720} oder {"restore":true}. Gilt bis zum Ende der letzten
+// Fernsteuerung, danach stellt der Agent die Windows-Einstellung wieder her.
+func (s *Server) handleSetMode(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if s.remote == nil {
+		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
+		return
+	}
+	var req struct {
+		W, H    int
+		Restore bool
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256))
+	if dec.Decode(&req) != nil {
+		http.Error(w, "Ungültige Anfrage", http.StatusBadRequest)
+		return
+	}
+	var err error
+	detail := map[string]string{"restore": "true"}
+	if req.Restore {
+		err = s.remote.RestoreMode()
+	} else {
+		err = s.remote.SetMode(req.W, req.H)
+		detail = map[string]string{"mode": strconv.Itoa(req.W) + "x" + strconv.Itoa(req.H)}
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.o.Audit.Write("remote.mode", sess.Name, clientIP(r), detail)
 	ok(w)
 }

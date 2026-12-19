@@ -36,7 +36,7 @@ func TestDisplayReconnect(t *testing.T) {
 				DisplayAvailable bool
 			}
 		}
-		if c.json("GET", "/api/me", "", &me) != 200 || me.Features.Remote != on || me.Features.DisplayAvailable != on {
+		if c.json("GET", "/api/me", "", &me) != 200 || !me.Features.Remote || me.Features.DisplayAvailable != on {
 			t.Fatal("Anzeigestatus falsch", on)
 		}
 	}

@@ -24,6 +24,7 @@ type FakeDesktop struct {
 	Events  []string
 	typed   strings.Builder
 	secure  atomic.Bool
+	orig    Mode // Auflösung vor der ersten Änderung
 }
 
 func (f *FakeDesktop) InputDesktopSecure() bool { return f.secure.Load() }
@@ -36,7 +37,48 @@ func New() (Desktop, error) {
 	return &FakeDesktop{W: 1280, H: 800, PW: 1280, PH: 800}, nil
 }
 
-func (f *FakeDesktop) Screens() (int, int, int, int) { return f.W, f.H, f.PW, f.PH }
+func (f *FakeDesktop) Screens() (int, int, int, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.W, f.H, f.PW, f.PH
+}
+
+// Auflösungen des nachgebildeten Hauptbildschirms (für Browser-Tests der Auflösungswahl).
+var fakeModes = []Mode{{1920, 1080, 60}, {1600, 900, 60}, {1280, 800, 60}, {1280, 720, 60}, {1024, 768, 60}, {800, 600, 60}}
+
+func (f *FakeDesktop) Modes() (Mode, []Mode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return Mode{f.PW, f.PH, 60}, fakeModes, nil
+}
+
+func (f *FakeDesktop) SetMode(m Mode) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.orig == (Mode{}) {
+		f.orig = Mode{f.PW, f.PH, 60}
+	}
+	f.setLocked(m)
+	return nil
+}
+
+func (f *FakeDesktop) RestoreMode() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.orig != (Mode{}) {
+		f.setLocked(f.orig)
+		f.orig = Mode{}
+	}
+	return nil
+}
+
+// setLocked ändert den Hauptbildschirm; ein zweiter Monitor bleibt rechts daneben.
+func (f *FakeDesktop) setLocked(m Mode) {
+	extra := f.W - f.PW
+	f.PW, f.PH, f.W, f.H = m.W, m.H, m.W+extra, m.H
+	f.x, f.y = min(f.x, f.W-1), min(f.y, f.H-1)
+	f.log("mode %dx%d", m.W, m.H)
+}
 
 func (f *FakeDesktop) MouseMovePrimary(x, y int) { f.MouseMove(x, y) }
 

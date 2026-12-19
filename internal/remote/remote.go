@@ -23,6 +23,10 @@ type Remote struct {
 	cap   *desktop.Capturer
 	board board
 	inMu  sync.Mutex // Eingaben mehrerer Viewer nacheinander ausführen
+
+	modeMu  sync.Mutex
+	inputs  int  // offene Eingabe-Verbindungen
+	changed bool // Auflösung wurde in dieser Sitzung geändert
 }
 
 func New(d desktop.Desktop) *Remote { return &Remote{d: d, cap: desktop.NewCapturer(d)} }
@@ -54,7 +58,7 @@ var crcTable = crc32.MakeTable(crc32.Castagnoli)
 
 // Stream liefert multipart/x-mixed-replace mit JPEG-Bildern. Unveränderte Bilder werden höchstens
 // alle 2 s wiederholt.
-func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string) {
+func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer, name string) {
 	q := r.URL.Query()
 	fps := intParam(q.Get("fps"), 15, 1, 30)
 	quality := intParam(q.Get("q"), 70, 20, 95)
@@ -79,6 +83,7 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string) 
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte("--" + boundary + "\r\n"))
 	fl.Flush()
+	defer rm.board.join(viewer, name)()
 
 	interval := time.Second / time.Duration(fps)
 	tick := time.NewTicker(interval)
@@ -137,8 +142,10 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string) 
 }
 
 type inputMsg struct {
-	T  string `json:"t"`
-	X  int    `json:"x"`
+	T    string   `json:"t"`
+	Tool string   `json:"tool"`
+	Pts  [][2]int `json:"pts"`
+	X    int      `json:"x"`
 	Y  int    `json:"y"`
 	Iw int    `json:"iw"`
 	Ih int    `json:"ih"`
@@ -151,13 +158,19 @@ type inputMsg struct {
 
 // Input verarbeitet Eingaben über eine bereits geprüfte WebSocket-Verbindung.
 // viewOnly: nur Bild, keine Eingaben (Rolle "view").
-func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string) {
-	info, _ := json.Marshal(map[string]any{"t": "hi", "screens": rm.Info(), "viewOnly": viewOnly})
+func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer, name string) {
+	info, _ := json.Marshal(map[string]any{"t": "hi", "screens": rm.Info(), "viewOnly": viewOnly, "modes": rm.CanChangeMode()})
 	_ = ws.WriteText(string(info))
+	defer rm.board.join(viewer, name)()
+	if !viewOnly {
+		rm.inputStart()
+		defer rm.inputEnd()
+	}
 
 	done := make(chan struct{})
 	defer close(done)
 	go rm.watchSecure(ws, done)
+	go rm.watchPeers(ws, viewer, done)
 
 	heldBtn := map[int]bool{}
 	heldKey := map[string]bool{}
@@ -194,6 +207,10 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string) {
 			continue
 		}
 		rm.inMu.Lock()
+		if m.T == "an" { // Whiteboard, Laser, Rückgängig, Löschen
+			rm.Annotate(viewer, Annotation{Tool: m.Tool, X: m.X, Y: m.Y, Pts: m.Pts})
+			continue
+		}
 		switch m.T {
 		case "m":
 			rm.move(m)
@@ -242,6 +259,27 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string) {
 }
 
 // watchSecure meldet Sperrbildschirm/UAC (sicherer Desktop) an den Viewer.
+// watchPeers schickt die Teilnehmerliste mit Farben, sobald sich etwas ändert.
+func (rm *Remote) watchPeers(ws *wsock.Conn, viewer string, done <-chan struct{}) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	last := ""
+	for {
+		list, _ := json.Marshal(map[string]any{"t": "peers", "list": rm.Peers(viewer)})
+		if s := string(list); s != last {
+			if ws.WriteText(s) != nil {
+				return
+			}
+			last = s
+		}
+		select {
+		case <-done:
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func (rm *Remote) watchSecure(ws *wsock.Conn, done <-chan struct{}) {
 	last := rm.d.InputDesktopSecure()
 	_ = ws.WriteText(fmt.Sprintf(`{"t":"secure","on":%v}`, last))

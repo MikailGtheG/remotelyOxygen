@@ -21,9 +21,11 @@ build() {
   [ "$have" = "$want" ] || { echo "Reproduzierbarkeit: $want erforderlich, gefunden $have"; exit 1; }
   rm -rf dist && mkdir -p dist
   for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64; do
-    os="${t%/*}"; arch="${t#*/}"; ext=""; [ "$os" = windows ] && ext=".exe"
+    os="${t%/*}"; arch="${t#*/}"; ext=""; gui=""
+    # Windows: GUI-Subsystem, damit beim Start kein Konsolenfenster erscheint (Ausgaben stehen in agent.log)
+    [ "$os" = windows ] && { ext=".exe"; gui="-H=windowsgui "; }
     CGO_ENABLED=0 GOOS=$os GOARCH=$arch GOFLAGS= go build -trimpath -buildvcs=false \
-      -ldflags "-s -w -buildid= -X main.version=$VERSION" -o "dist/oxygen-agent-$os-$arch$ext" ./cmd/oxygen-agent
+      -ldflags "-s -w -buildid= ${gui}-X main.version=$VERSION" -o "dist/oxygen-agent-$os-$arch$ext" ./cmd/oxygen-agent
   done
   cp deploy/windows/install.ps1 dist/install.ps1
   cp deploy/linux/oxygen-agent.service dist/oxygen-agent.service

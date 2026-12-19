@@ -18,8 +18,8 @@ go test -count=1 ./...
 
 echo "== Builds"
 mkdir -p dist
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/oxygen-agent-windows-amd64.exe ./cmd/oxygen-agent
-CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/oxygen-agent-windows-arm64.exe ./cmd/oxygen-agent
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS -H=windowsgui" -o dist/oxygen-agent-windows-amd64.exe ./cmd/oxygen-agent
+CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS -H=windowsgui" -o dist/oxygen-agent-windows-arm64.exe ./cmd/oxygen-agent
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/oxygen-agent-linux-amd64 ./cmd/oxygen-agent
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/oxygen-agent-linux-arm64 ./cmd/oxygen-agent
 (cd dist && sha256sum oxygen-agent-* > SHA256SUMS)
