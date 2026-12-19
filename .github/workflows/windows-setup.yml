@@ -54,11 +54,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $app = "$env:ProgramFiles\remotelyOxygen"
           $cfg = "$env:ProgramData\remotelyOxygen\config.json"
-          function Install-TestSetup {
-            $proc = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /OXYPORT=24443 /TASKS=desktop /LOG=`"$env:RUNNER_TEMP\setup.log`"" -PassThru -Wait
+          function Install-TestSetup([int]$port = 2000) {
+            $proc = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /OXYPORT=$port /TASKS=desktop /LOG=`"$env:RUNNER_TEMP\setup.log`"" -PassThru -Wait
             if ($proc.ExitCode) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "Setup: $($proc.ExitCode)" }
           }
-          Install-TestSetup
+          Install-TestSetup 24443
           Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 15
           if ((Get-Content $cfg -Raw | ConvertFrom-Json).listen -ne '127.0.0.1:24443') { throw 'Falsche Bindung' }
           if ((Get-Content $cfg -Raw | ConvertFrom-Json).upload_max_mb -gt 0) { throw 'Uploadlimit aktiv' }

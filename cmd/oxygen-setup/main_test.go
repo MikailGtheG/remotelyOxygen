@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/config"
@@ -20,10 +21,20 @@ func TestSetup(t *testing.T) {
 		t.Fatal("Belegter Port akzeptiert")
 	}
 	ln.Close()
+	o.info = filepath.Join(t.TempDir(), "setup-result.ini")
+	checkPort := func() {
+		t.Helper()
+		data, err := os.ReadFile(o.info)
+		_, port, _ := net.SplitHostPort(ln.Addr().String())
+		if err != nil || !strings.Contains(string(data), "\r\nPort="+port+"\r\n") {
+			t.Fatalf("Ergebnisdatei enthält nicht den gewählten Port %s: %v", port, err)
+		}
+	}
 	o.check = true
 	if err := configure(o); err != nil {
 		t.Fatal(err)
 	}
+	checkPort()
 	if _, err := os.Stat(filepath.Join(o.dir, "config.json")); !os.IsNotExist(err) {
 		t.Fatal("Vorabprüfung schreibt Konfiguration")
 	}
@@ -35,6 +46,7 @@ func TestSetup(t *testing.T) {
 	if err != nil || cfg.Listen != ln.Addr().String() || cfg.UploadMaxMB != 0 || cfg.Remote == nil || !cfg.Remote.NotifyUser {
 		t.Fatal("Einstellungen nicht übernommen", err)
 	}
+	checkPort()
 	// Eine bewusst gesetzte Grenze bleibt bei „Einstellungen beibehalten“ erhalten.
 	o.upload = 64
 	if err := configure(o); err != nil {
@@ -63,10 +75,15 @@ func TestSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer busy.Close()
+	o.port = 2000
+	if err := os.Remove(o.info); err != nil {
+		t.Fatal(err)
+	}
 	o.check = true
 	if err := configure(o); err != nil {
 		t.Fatalf("eigener Port bei Vorabprüfung abgelehnt: %v", err)
 	}
+	checkPort()
 	o.check = false
 	if configure(o) == nil {
 		t.Fatal("belegter Port beim Konfigurieren akzeptiert")
