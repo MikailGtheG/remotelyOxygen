@@ -7,6 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -155,4 +158,32 @@ func (s *Server) RemotePeers() []string {
 		out = append(out, line)
 	}
 	return out
+}
+
+// GET /api/helper/download: Oxygen-Helfer, den das Setup neben den Agenten legt (nur Admins).
+func (s *Server) handleHelperDownload(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	name := "oxygen-helper"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		http.Error(w, "Pfad des Agenten unbekannt", http.StatusInternalServerError)
+		return
+	}
+	f, err := os.Open(filepath.Join(filepath.Dir(exe), name))
+	if err != nil {
+		http.Error(w, "Der Oxygen-Helfer liegt diesem Agenten nicht bei. Bitte das Setup ausführen oder den Helfer aus den Releases laden.", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || fi.IsDir() {
+		http.Error(w, "Helfer nicht lesbar", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	s.o.Audit.Write("helper.download", sess.Name, clientIP(r), nil)
+	http.ServeContent(w, r, name, fi.ModTime(), f)
 }

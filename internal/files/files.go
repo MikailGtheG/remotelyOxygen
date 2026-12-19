@@ -517,7 +517,11 @@ func (h *Handler) UploadHandler(w http.ResponseWriter, r *http.Request) {
 		mtime = time.UnixMilli(ms)
 	}
 	if off := q.Get("offset"); off != "" {
-		h.resume(w, r, dst, off, mtime)
+		if r.URL.Query().Get("append") == "1" {
+			h.appendTo(w, r, dst, off, mtime)
+		} else {
+			h.resume(w, r, dst, off, mtime)
+		}
 		return
 	}
 	if fi, err := os.Lstat(dst); err == nil {
@@ -631,6 +635,63 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request, dst, off string
 		return
 	}
 	h.Audit(r, "files.upload", map[string]string{"path": dst, "bytes": fmt.Sprint(n), "resumed_at": off})
+	writeJSON(w, map[string]any{"path": dst, "size": offset + n})
+}
+
+// appendTo hängt einen Abschnitt direkt an (Datenströme in Abschnitten, ohne die Datei jedes Mal zu kopieren).
+// Die Datei muss genau offset Bytes groß sein; schlägt der Abschnitt fehl, wird sie auf offset zurückgekürzt.
+func (h *Handler) appendTo(w http.ResponseWriter, r *http.Request, dst, off string, mtime time.Time) {
+	offset, err := strconv.ParseInt(off, 10, 64)
+	if err != nil || offset < 0 {
+		fail(w, ErrBadPath)
+		return
+	}
+	limit := h.maxUpload()
+	if limit > 0 && offset > limit {
+		http.Error(w, "Datei zu groß", http.StatusRequestEntityTooLarge)
+		return
+	}
+	fi, err := os.Lstat(dst)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() != offset {
+		http.Error(w, "Anhängen nicht möglich: Zieldatei hat sich geändert", http.StatusConflict)
+		return
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	// dieselbe Datei wie geprüft (kein Austausch per Link dazwischen) und noch gleich groß
+	if cur, err := f.Stat(); err != nil || !os.SameFile(fi, cur) || cur.Size() != offset {
+		f.Close()
+		http.Error(w, "Anhängen nicht möglich: Zieldatei hat sich geändert", http.StatusConflict)
+		return
+	}
+	if _, err = f.Seek(offset, io.SeekStart); err != nil {
+		f.Close()
+		fail(w, err)
+		return
+	}
+	n, err := io.Copy(f, uploadBody(w, r, limit, offset))
+	if err == nil {
+		err = r.Context().Err()
+	}
+	if err != nil {
+		_ = f.Truncate(offset)
+		f.Close()
+		fail(w, err)
+		return
+	}
+	if err = f.Close(); err != nil {
+		fail(w, err)
+		return
+	}
+	if !mtime.IsZero() {
+		_ = os.Chtimes(dst, mtime, mtime)
+	}
+	if r.URL.Query().Get("final") == "1" { // ein Protokolleintrag je Datei, nicht je Abschnitt
+		h.Audit(r, "files.upload", map[string]string{"path": dst, "bytes": fmt.Sprint(offset + n), "appended": "1"})
+	}
 	writeJSON(w, map[string]any{"path": dst, "size": offset + n})
 }
 

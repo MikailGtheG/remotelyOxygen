@@ -26,10 +26,13 @@ build() {
     [ "$os" = windows ] && { ext=".exe"; gui="-H=windowsgui "; }
     CGO_ENABLED=0 GOOS=$os GOARCH=$arch GOFLAGS= go build -trimpath -buildvcs=false \
       -ldflags "-s -w -buildid= ${gui}-X main.version=$VERSION" -o "dist/oxygen-agent-$os-$arch$ext" ./cmd/oxygen-agent
+    # Oxygen-Helfer (Laufwerke des eigenen PCs im Dateitransfer); kein Teil des Update-Manifests
+    CGO_ENABLED=0 GOOS=$os GOARCH=$arch GOFLAGS= go build -trimpath -buildvcs=false \
+      -ldflags "-s -w -buildid= ${gui}-X main.version=$VERSION" -o "dist/oxygen-helper-$os-$arch$ext" ./cmd/oxygen-helper
   done
   cp deploy/windows/install.ps1 dist/install.ps1
   cp deploy/linux/oxygen-agent.service dist/oxygen-agent.service
-  (cd dist && sha256sum oxygen-agent-* install.ps1 oxygen-agent.service > SHA256SUMS)
+  (cd dist && sha256sum oxygen-agent-* oxygen-helper-* install.ps1 oxygen-agent.service > SHA256SUMS)
 }
 
 case "$cmd" in

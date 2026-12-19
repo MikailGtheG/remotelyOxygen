@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import { handleError } from './app.js';
 import { RemoteFS, baseOf } from './fm/remote-fs.js';
 import { LocalFS, StageFS, hasFSA, extOf } from './fm/local-fs.js';
+import { helperStatus, pairHelper, helperFS, reportClient } from './fm/helper.js';
 import { Transfer, planCopy, planSync, confirmDialog } from './fm/transfer.js';
 
 const OPT_KEY = 'oxygen.fm';
@@ -99,6 +100,7 @@ class Pane {
     this.el = h('section', { class: 'pane' },
       h('div', { class: 'pn-h' }, icon(fs.kind === 'remote' ? 'remote' : 'computer'), this.titleEl),
       h('div', { class: 'pn-bar' }, refresh, this.upBtn, h('div', { class: 'pn-combo' }, this.pathIco, this.pathInput, dd)),
+      this.banner = h('div', { class: 'pn-banner hidden', role: 'status' }),
       this.list,
       h('div', { class: 'pn-foot' }, this.infoEl, this.statusEl));
 
@@ -146,7 +148,7 @@ class Pane {
   async goTyped(v) {
     try {
       if (!v) return await this.go('');
-      if (this.fs.kind !== 'remote') { toast('Lokale Pfade bitte über die Liste oder „Ordner freigeben …“ wählen', true); return; }
+      if (!this.fs.browse) { toast('Lokale Pfade bitte über die Liste oder „Ordner freigeben …“ wählen – oder den Oxygen-Helfer verbinden', true); return; }
       const st = await this.fs.stat(v);
       if (!st) throw new Error('„' + v + '“ wurde nicht gefunden');
       if (st.entry.dir) await this.go(st.entry.path);
@@ -155,7 +157,17 @@ class Pane {
     } catch (e) { handleError(e); }
   }
 
-  isDriveList() { return !this.path && this.fs.kind === 'remote' && !this.search; }
+  // anderes Dateisystem für diese Seite (z. B. Oxygen-Helfer statt Browser-Ordner)
+  setFs(fs) {
+    this.fs = fs;
+    this.path = '';
+    this.search = null;
+    this.hint.classList.add('hidden');
+    this.hint.replaceChildren();
+    return this.go('');
+  }
+
+  isDriveList() { return !this.path && this.fs.browse && !this.search; }
 
   // sichtbare Zeilen: Filter, Sortierung, „..“ oben
   build() {
@@ -178,7 +190,7 @@ class Pane {
     else if (this.path) rows.push({ parentRow: true, name: '..', path: this.parent });
     rows.push(...es);
     if (this.isDriveList() && this.fs.places && this.fs.places.length) rows.push({ sep: 'Orte' }, ...this.fs.places);
-    if (pseudo.length && this.fs.kind === 'local' && !this.path && !this.search) rows.push({ sep: 'Ordner freigeben' });
+    if (pseudo.length && this.fs.fsa && !this.path && !this.search) rows.push({ sep: 'Ordner freigeben' });
     rows.push(...pseudo);
     this.rows = rows;
   }
@@ -223,15 +235,15 @@ class Pane {
     }
     this.titleEl.textContent = this.fs.title();
     this.pathInput.value = this.displayPath();
-    this.pathInput.readOnly = this.fs.kind !== 'remote';
+    this.pathInput.readOnly = !this.fs.browse;
     this.pathIco.replaceChildren(icon(this.search ? 'search' : this.path ? 'folder' : 'drive'));
     this.upBtn.disabled = !this.path && !this.search;
-    if (this.fs.kind === 'local') {
+    if (this.fs.fsa) {
       const show = !this.path && !this.search;
       this.hint.classList.toggle('hidden', !show);
       if (show && !this.hint.childNodes.length) {
         this.hint.append(icon('info'), h('span', {}, 'Ein Klick auf einen Ort gibt ihn frei; der Browser fragt einmal nach Erlaubnis, danach steht der Ordner hier wie ein Laufwerk. ',
-          'Ganze Laufwerke wie C:\\ und Systemordner (Windows, Programme) gibt kein Browser frei. Dateien von dort ziehen Sie einfach aus dem Explorer auf die Remote-Seite.'));
+          'Ganze Laufwerke wie C:\\ gibt kein Browser frei – dafür gibt es den Oxygen-Helfer (Hinweis oben). Ohne Helfer Dateien einfach aus dem Explorer auf die Remote-Seite ziehen.'));
       }
     }
     this.status();
@@ -418,11 +430,11 @@ class Pane {
 
   placesMenu() {
     const items = [{ label: 'Laufwerksliste', icon: 'drive', key: 'Strg+\\', run: () => this.go('').catch(handleError) }];
-    if (this.fs.kind === 'remote') {
+    if (this.fs.browse) {
       const add = (list) => list.forEach((d) => items.push({ label: d.name + (d.label ? ' (' + d.label + ')' : ''), icon: PLACE_ICON[d.kind] || 'drive', run: () => this.go(d.path).catch(handleError) }));
       if (this.fs.drives.length) { items.push('-'); add(this.fs.drives); }
       if (this.fs.places.length) { items.push('-'); add(this.fs.places); }
-    } else if (this.fs.kind === 'local') {
+    } else if (this.fs.fsa) {
       items.push('-');
       for (const r of this.fs.roots || []) items.push({ label: r.name, icon: 'folderLink', run: () => this.go(r.id).catch(handleError) });
       items.push({ label: 'Ordner freigeben …', icon: 'folderPlus', run: () => this.fs.addRoot().then((id) => this.go(id)).catch((e) => e.name !== 'AbortError' && handleError(e)) });
@@ -471,9 +483,9 @@ export function filesView(main) {
   const goItems = () => [
     { label: 'Laufwerksliste', icon: 'drive', key: 'Strg+\\', run: () => fm.active.go('').catch(handleError) },
     { label: 'Hoch', icon: 'up', key: 'Rücktaste', disabled: () => !fm.active.path && !fm.active.search, run: () => fm.active.up() },
-    { label: 'Gehe zu Ordner …', icon: 'goto', key: 'Strg+G', disabled: () => fm.active.fs.kind !== 'remote', run: () => run('goto') },
+    { label: 'Gehe zu Ordner …', icon: 'goto', key: 'Strg+G', disabled: () => !fm.active.fs.browse, run: () => run('goto') },
     { label: 'Aktualisieren', icon: 'refresh', key: 'Strg+R', run: () => fm.active.reload() },
-    ...(fm.active.fs.kind === 'remote' && remote.places.length ? ['-', { head: 'Orte auf ' + remote.host }, ...remote.places.map((p) => ({ label: p.name, icon: PLACE_ICON[p.kind], run: () => fm.active.go(p.path).catch(handleError) }))] : []),
+    ...(fm.active.fs.browse && fm.active.fs.places.length ? ['-', { head: 'Orte auf ' + (fm.active.fs === remote ? remote.host : 'diesem PC') }, ...fm.active.fs.places.map((p) => ({ label: p.name, icon: PLACE_ICON[p.kind], run: () => fm.active.go(p.path).catch(handleError) }))] : []),
   ];
   const editItems = () => [
     { label: 'Neuer Ordner …', icon: 'folderPlus', key: 'F7', disabled: () => !can('mkdir'), run: () => run('mkdir') },
@@ -492,7 +504,7 @@ export function filesView(main) {
     '-',
     { label: 'Replizieren', icon: 'replicate', disabled: () => !can('sync'), run: () => run('replicate') },
     { label: 'Aktuelle Ordner synchronisieren', icon: 'sync', disabled: () => !can('sync'), run: () => run('merge') },
-    ...(local.kind === 'stage' ? ['-', { label: 'Dateien zur Ablage hinzufügen …', icon: 'filePlus', run: () => pickStage(false) }, { label: 'Ordner zur Ablage hinzufügen …', icon: 'folderPlus', run: () => pickStage(true) }] : []),
+    ...(L.fs.kind === 'stage' ? ['-', { label: 'Dateien zur Ablage hinzufügen …', icon: 'filePlus', run: () => pickStage(false) }, { label: 'Ordner zur Ablage hinzufügen …', icon: 'folderPlus', run: () => pickStage(true) }] : []),
   ];
   const selItems = () => [
     { label: 'Alles markieren', icon: 'selAll', key: 'Strg+A', run: () => run('selAll') },
@@ -525,7 +537,7 @@ export function filesView(main) {
 
   const panes = h('div', { class: 'fm-panes' }, L.el, R.el);
   const stageInput = h('input', { type: 'file', multiple: true, class: 'hidden' });
-  stageInput.addEventListener('change', async () => { local.addFiles([...stageInput.files]); stageInput.value = ''; await L.go(L.path).catch(handleError); });
+  stageInput.addEventListener('change', async () => { if (L.fs.kind === 'stage') L.fs.addFiles([...stageInput.files]); stageInput.value = ''; await L.go(L.path).catch(handleError); });
   const page = h('div', { class: 'page fill' }, pageHead('files', 'Dateitransfer'), h('div', { class: 'fm' }, toolbar, panes), stageInput);
   main.append(page);
 
@@ -655,7 +667,7 @@ export function filesView(main) {
     }
     const ok = await confirmDialog(trash ? 'In Papierkorb verschieben' : 'Löschen',
       [(trash ? 'Sollen diese ' : 'Sind Sie sicher, dass Sie diese ') + sel.length + (sel.length === 1 ? ' Element ' : ' Elemente ') + (trash ? 'in den Papierkorb verschoben werden?' : 'endgültig löschen wollen?'), ...names],
-      trash ? 'In Papierkorb' : 'Löschen', { danger: !trash, note: trash ? 'Ist auf dem Laufwerk kein Papierkorb aktiv, schlägt das Verschieben fehl – dann „Löschen“ verwenden.' : (p.fs.kind === 'local' ? 'Lokal gelöschte Dateien landen nicht im Papierkorb.' : 'Das lässt sich nicht rückgängig machen.') });
+      trash ? 'In Papierkorb' : 'Löschen', { danger: !trash, note: trash ? 'Ist auf dem Laufwerk kein Papierkorb aktiv, schlägt das Verschieben fehl – dann „Löschen“ verwenden.' : (p.fs.fsa ? 'Lokal gelöschte Dateien landen nicht im Papierkorb.' : 'Das lässt sich nicht rückgängig machen.') });
     if (!ok) return;
     let failed = 0;
     for (const e of sel) {
@@ -827,11 +839,44 @@ export function filesView(main) {
     });
   }
 
-  // Start: links zuletzt freigegebener Ordner, rechts Laufwerksliste
+  // Oxygen-Helfer (statt ActiveX): mit Kopplung zeigt die linke Seite alle Laufwerke dieses PCs wie bei RA
+  let helperOn = false;
+  async function useHelper(st) {
+    helperOn = true;
+    L.banner.classList.add('hidden');
+    reportClient(st);
+    await L.setFs(helperFS(st)).catch(handleError);
+    updateTools();
+  }
+  function helperBanner(st) {
+    if (helperOn) return;
+    const b = L.banner;
+    b.classList.remove('hidden');
+    if (st.present) {
+      const go = h('button', { class: 'primary' }, 'Diesen PC verbinden');
+      go.addEventListener('click', async () => {
+        go.disabled = true;
+        b.replaceChildren(icon('computer'), h('span', {}, 'Bitte an diesem PC im Fenster „remotelyOxygen-Helfer“ bestätigen …'));
+        try { await useHelper(await pairHelper()); toast('Alle Laufwerke dieses PCs sind verbunden'); }
+        catch (e) { toast(e.message, true); helperBanner(st); }
+      });
+      b.replaceChildren(icon('computer'), h('span', {}, h('b', {}, 'Oxygen-Helfer gefunden. '), 'Verbinden Sie diesen PC, um wie bei RemotelyAnywhere auf alle Laufwerke zuzugreifen, auch C:\\.'), go);
+    } else {
+      const again = h('button', {}, 'Erneut prüfen');
+      again.addEventListener('click', async () => { again.disabled = true; const s2 = await helperStatus(1500); if (s2.paired) useHelper(s2); else helperBanner(s2); });
+      b.replaceChildren(icon('computer'), h('span', {}, h('b', {}, 'Alle Laufwerke dieses PCs: '), 'Oxygen-Helfer auf diesem PC starten. ',
+        h('a', { href: '/api/helper/download', download: 'oxygen-helper.exe' }, 'Helfer herunterladen')), again);
+    }
+  }
+
+  // Start: links Helfer oder zuletzt freigegebener Ordner, rechts Laufwerksliste
   fm.activate(R);
   (async () => {
     await R.go('').catch(handleError);
-    if (local.kind === 'local') {
+    const st = await helperStatus();
+    if (st.paired) { await useHelper(st); return; }
+    helperBanner(st);
+    if (local.fsa) {
       const roots = await local.loadRoots();
       if (roots.length) {
         const perm = await roots[0].handle.queryPermission({ mode: 'readwrite' }).catch(() => 'denied');

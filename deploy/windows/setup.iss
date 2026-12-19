@@ -38,6 +38,7 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 [Tasks]
 Name: "firewall"; Description: "Windows-Firewall für private und Domänennetze öffnen (alle Quelladressen)"; Check: CanSetFirewall
 Name: "desktop"; Description: "Verknüpfung zur Weboberfläche auf dem Desktop"; Flags: unchecked
+Name: "helper"; Description: "Oxygen-Helfer bei der Anmeldung starten (Dateitransfer: alle Laufwerke dieses PCs, wie das RA-Steuerelement)"; Flags: unchecked
 
 [Files]
 Source: "..\..\dist\oxygen-setup.exe"; Flags: dontcopy
@@ -45,15 +46,23 @@ Source: "task.ps1"; Flags: dontcopy
 Source: "task.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\oxygen-agent-windows-amd64.exe"; DestDir: "{app}"; DestName: "oxygen-agent.exe"; Check: not IsArm64; Flags: ignoreversion
 Source: "..\..\dist\oxygen-agent-windows-arm64.exe"; DestDir: "{app}"; DestName: "oxygen-agent.exe"; Check: IsArm64; Flags: ignoreversion
+; Helfer liegt immer bei: der Agent bietet ihn Admins in der Weboberfläche zum Herunterladen an
+Source: "..\..\dist\oxygen-helper-windows-amd64.exe"; DestDir: "{app}"; DestName: "oxygen-helper.exe"; Check: not IsArm64; Flags: ignoreversion
+Source: "..\..\dist\oxygen-helper-windows-arm64.exe"; DestDir: "{app}"; DestName: "oxygen-helper.exe"; Check: IsArm64; Flags: ignoreversion
+
+[Registry]
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "remotelyOxygen-Helfer"; ValueData: """{app}\oxygen-helper.exe"""; Flags: uninsdeletevalue; Tasks: helper
 
 [Icons]
 Name: "{group}\remotelyOxygen-Weboberfläche"; Filename: "https://127.0.0.1:{code:GetPort}/"
 Name: "{autodesktop}\remotelyOxygen"; Filename: "https://127.0.0.1:{code:GetPort}/"; Tasks: desktop
 
 [Run]
+Filename: "{app}\oxygen-helper.exe"; Flags: nowait runasoriginaluser skipifsilent; Tasks: helper; Check: ConsoleReady
 Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öffnen"; Flags: shellexec postinstall skipifsilent nowait runasoriginaluser; Check: ConsoleReady
 
 [UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM oxygen-helper.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopHelper"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\task.ps1"" -Action Remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
 
 [Code]
@@ -255,6 +264,8 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ErrCode: Integer;
 begin
   if AccountName = '' then begin
     Result := 'Kein Benutzerkonto für den Start des Agenten. Bei Installation als SYSTEM /USER=DOMÄNE\name angeben oder installieren, während ein Benutzer angemeldet ist.';
@@ -268,6 +279,9 @@ begin
   end;
   if Result = '' then
     Result := RunTask(ExpandConstant('{tmp}\task.ps1'), '-Action Stop');
+  // laufende Helfer (in allen Sitzungen) beenden, damit die Datei ersetzt werden kann
+  if Result = '' then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM oxygen-helper.exe', '', SW_HIDE, ewWaitUntilTerminated, ErrCode);
 end;
 
 // /RESULT=: Ergebnis für Verteilungsskripte (z. B. Fingerabdrücke aller Rechner einsammeln)

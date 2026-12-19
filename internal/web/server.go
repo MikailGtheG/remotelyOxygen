@@ -206,7 +206,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 // bleiben verboten. Für Skripte gilt ausschließlich 'self' – kein inline, kein eval.
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; " +
 	"style-src-attr 'none'; img-src 'self' blob: data:; " +
-	"connect-src 'self'; font-src 'self'; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+	"connect-src 'self' http://127.0.0.1:16501; font-src 'self'; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 
 func (s *Server) allowed(ipStr string) bool {
 	s.allowMu.RLock()
@@ -379,6 +379,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/remote/annotation", s.require(admin, s.handleAnnotation))
 	mux.HandleFunc("GET /api/remote/modes", s.require(admin, s.handleModes))
 	mux.HandleFunc("POST /api/remote/client", s.require(view, s.handleClientInfo))
+	mux.HandleFunc("GET /api/helper/download", s.require(admin, s.handleHelperDownload))
 	mux.HandleFunc("POST /api/remote/mode", s.require(admin, s.handleSetMode))
 	mux.HandleFunc("GET /api/remote/stream", s.require(view, s.handleStream))
 	mux.HandleFunc("GET /api/remote/input", s.require(view, s.handleInput))

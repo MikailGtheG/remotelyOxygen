@@ -2,6 +2,7 @@ import { h, wsUrl, toast, state, api } from './util.js';
 import { handleError } from './app.js';
 import { icon } from './icons.js';
 import { chatPanel, watchUnread } from './chat.js';
+import { helperStatus, reportClient } from './fm/helper.js';
 
 // Bildqualität: JPEG-Qualität und Anteil der angezeigten Größe, die übertragen wird
 const QUALITY = { hoch: [80, 1], mittel: [60, 1], niedrig: [50, 0.75], minimal: [40, 0.5] };
@@ -549,6 +550,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
   layout();
   startStream();
   connectWs();
+  helperStatus().then(reportClient); // Rechner und Windows-Benutzer dieses PCs für die Legende (nur mit Helfer)
   setStatus();
   return () => {
     alive = false;

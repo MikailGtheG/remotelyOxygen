@@ -27,6 +27,7 @@ async function mapLimit(items, n, fn) {
 export class LocalFS {
   constructor() {
     this.kind = 'local';
+    this.fsa = true; // vom Browser freigegebene Ordner (File System Access)
     this.roots = null; // [{id, name, handle}]
   }
   title() { return 'Lokal – Dieser Computer'; }

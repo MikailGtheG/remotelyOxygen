@@ -74,6 +74,8 @@ Was das Setup einrichtet:
 
 Ohne Oberfläche für die Softwareverteilung (GPO, Intune, PowerShell): `remotelyOxygen-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` – Port, Netz, Benutzer, Firewall und Ergebnisdatei lassen sich per Parameter setzen, siehe [docs/VERTEILUNG.md](docs/VERTEILUNG.md). Alternativ das Skript:
 
+Laufwerke des eigenen PCs im Dateitransfer (Ersatz für das RA-ActiveX-Steuerelement): [docs/HELFER.md](docs/HELFER.md).
+
 ```powershell
 # PowerShell als Administrator, im Ordner mit oxygen-agent-windows-amd64.exe und install.ps1:
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Port 2000

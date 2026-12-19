@@ -335,6 +335,10 @@ main > .page.fill { flex: 1; min-height: 620px; }
 .pn-dd svg.i { width: 14px; height: 14px; }
 .pn-hint { display: flex; gap: 10px; align-items: flex-start; margin: 16px; padding: 12px 14px; background: var(--yellow-l); color: var(--yellow-d); font-size: 12.5px; border: 1px solid var(--line); border-radius: var(--r-s); }
 .pn-hint svg.i { color: var(--yellow-d); margin-top: 1px; }
+.pn-banner { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--blue-l); font-size: 12.5px; }
+.pn-banner > span { flex: 1; min-width: 0; }
+.pn-banner svg.i { color: var(--blue); flex: none; }
+.pn-banner button { flex: none; }
 .pn-list { flex: 1; min-height: 0; overflow: auto; outline: none; }
 .pn-list.drop { box-shadow: inset 0 0 0 2px var(--blue); background: var(--blue-l); }
 .pn-table { table-layout: fixed; font-size: 13px; }

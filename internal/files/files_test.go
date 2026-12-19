@@ -275,3 +275,31 @@ func TestStreamAboveFourGiB(t *testing.T) {
 		t.Fatalf("Unbegrenzter Stream bei %d Bytes abgebrochen: %v", n, err)
 	}
 }
+
+func TestUploadAppend(t *testing.T) {
+	work := t.TempDir()
+	h := &Handler{Audit: func(*http.Request, string, map[string]string) {}}
+	q := url.QueryEscape
+	do := func(target, body string) int {
+		w := httptest.NewRecorder()
+		h.UploadHandler(w, httptest.NewRequest("POST", target, strings.NewReader(body)))
+		return w.Code
+	}
+	base := "/u?dir=" + q(work) + "&name=s.bin"
+	if c := do(base, "abc"); c != 200 {
+		t.Fatalf("erster Abschnitt: %d", c)
+	}
+	if c := do(base+"&offset=3&append=1", "def"); c != 200 {
+		t.Fatalf("anhängen: %d", c)
+	}
+	if c := do(base+"&offset=3&append=1", "x"); c != 409 { // falscher Stand
+		t.Fatalf("falscher Offset: %d", c)
+	}
+	if c := do(base+"&offset=6&append=1&final=1", "g"); c != 200 {
+		t.Fatalf("letzter Abschnitt: %d", c)
+	}
+	b, _ := os.ReadFile(filepath.Join(work, "s.bin"))
+	if string(b) != "abcdefg" {
+		t.Fatalf("Inhalt %q", b)
+	}
+}

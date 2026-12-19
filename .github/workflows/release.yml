@@ -69,7 +69,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "remotelyOxygen $V" \
             --notes-file "release/v$V/NOTES.md" \
-            dist/oxygen-agent-* dist/install.ps1 dist/oxygen-agent.service \
+            dist/oxygen-agent-* dist/oxygen-helper-* dist/install.ps1 dist/oxygen-agent.service \
             dist/manifest.json dist/manifest.json.sig dist/SHA256SUMS
       - name: Geprüfte Windows-Programme für das Setup weitergeben
         if: steps.v.outputs.skip != '1'
@@ -78,6 +78,7 @@ jobs:
           name: windows-agent
           path: |
             dist/oxygen-agent-windows-*.exe
+            dist/oxygen-helper-windows-*.exe
             dist/SHA256SUMS
           retention-days: 1
 
@@ -100,7 +101,7 @@ jobs:
           path: dist
       - name: Prüfsummen der geprüften Programme kontrollieren
         shell: bash
-        run: cd dist && grep 'oxygen-agent-windows-' SHA256SUMS | sha256sum -c --strict
+        run: cd dist && grep -E 'oxygen-(agent|helper)-windows-' SHA256SUMS | sha256sum -c --strict
       - name: Setup bauen
         env:
           CGO_ENABLED: '0'

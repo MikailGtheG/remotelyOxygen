@@ -6,7 +6,7 @@ import { kvGet, kvSet } from './store.js';
 const relJoin = (fs, base, rel) => rel.split('/').reduce((p, s) => fs.join(p, s), base);
 const isAbort = (e) => e && e.name === 'AbortError';
 // Windows-Ziele und lokale Ordner unterscheiden Groß-/Kleinschreibung nicht
-const caseless = (t) => t.dst.kind !== 'remote' || t.dstDir.includes('\\');
+const caseless = (t) => !t.dst.browse || t.dstDir.includes('\\');
 
 // ------------------------------------------------------------------ Dialoge
 function fmtLeft(sec) {
