@@ -26,13 +26,29 @@ jobs:
           python3 -I test/login_start.py
           gofmt -d .
           GOOS=windows GOARCH=arm64 go vet ./...
-          sh build.sh
-          # Dieselbe Prüfung mit den tatsächlich eingebetteten Dateien des Testbuilds.
+          # Der Browser fragt den lokalen Helfer auch ohne Kopplung ab.
           data=$(mktemp -d)
+          agent=""
+          helper=""
+          cleanup() {
+            for pid in "$agent" "$helper"; do
+              if [ -n "$pid" ]; then
+                kill "$pid" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+              fi
+            done
+            rm -rf "$data"
+          }
+          trap cleanup EXIT
+          go build -o "$data/oxygen-helper" ./cmd/oxygen-helper
+          "$data/oxygen-helper" -data "$data/helper" &
+          helper=$!
+          sh build.sh
+          kill -0 "$helper"
+          # Dieselbe Prüfung mit den tatsächlich eingebetteten Dateien des Testbuilds.
           /tmp/oxy-test -data "$data" -init >/dev/null
           OXY_TEST_USERS="test:$(openssl rand -hex 24):S-1-5-21-9" /tmp/oxy-test -data "$data" -listen 127.0.0.1:18510 &
           agent=$!
-          trap 'kill "$agent" 2>/dev/null || true; wait "$agent" 2>/dev/null || true; rm -rf "$data"' EXIT
           for i in {1..50}; do
             kill -0 "$agent"
             if curl -ksf --max-time 1 https://127.0.0.1:18510/ -o /dev/null; then break; fi
