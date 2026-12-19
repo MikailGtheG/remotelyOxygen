@@ -58,6 +58,11 @@ jobs:
             $proc = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /OXYPORT=$port /TASKS=desktop /LOG=`"$env:RUNNER_TEMP\setup.log`"" -PassThru -Wait
             if ($proc.ExitCode) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "Setup: $($proc.ExitCode)" }
           }
+          # Falsche Parameter: Abbruch mit Code 1, nichts installiert
+          foreach ($bad in '/CONFIG=foo', '/PORT=0', '/NETWORK=abc;rm', '/LOGDAYS=-5') {
+            $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $bad" -PassThru -Wait
+            if ($p.ExitCode -ne 1 -or (Test-Path "$app\oxygen-agent.exe")) { throw "Parameter $bad nicht abgelehnt (Code $($p.ExitCode))" }
+          }
           Install-TestSetup 24443
           Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 15
           if ((Get-Content $cfg -Raw | ConvertFrom-Json).listen -ne ':24443') { throw 'Falsche Bindung' }
@@ -94,6 +99,15 @@ jobs:
           Test-DataAccess
           Test-WebLinks
           if ((Get-FileHash $cfg).Hash -ne $before) { throw 'Einstellungen überschrieben' }
+          # Neu festlegen mit Netz und Ergebnisdatei (Verteilung per Skript)
+          $ini = "$env:RUNNER_TEMP\oxygen.ini"
+          $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CONFIG=new /PORT=24444 /LOGDAYS=30 /NETWORK=10.8.0.0/24 /RESULT=`"$ini`"" -PassThru -Wait
+          if ($p.ExitCode) { throw "Neu festlegen: Code $($p.ExitCode)" }
+          $c = Get-Content $cfg -Raw | ConvertFrom-Json
+          if ($c.listen -ne ':24444' -or ($c.allow -notcontains '10.8.0.0/24') -or $c.audit_keep_days -ne 30) { throw "Parameter nicht übernommen: $($c | ConvertTo-Json -Compress)" }
+          $r = Get-Content $ini -Raw
+          if ($r -notmatch 'Port=24444' -or $r -notmatch 'Fingerprint=[0-9A-F:]{95}' -or $r -notmatch 'Fehler=\r?\n') { throw "Ergebnisdatei: $r" }
+          if ((Get-NetFirewallRule -DisplayName remotelyOxygen | Get-NetFirewallAddressFilter).RemoteAddress -notcontains '10.8.0.0/255.255.255.0') { throw 'Firewall nicht auf das Netz beschränkt' }
           $proc = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           Start-Sleep 2
           if ($proc.ExitCode -or (Test-Path "$app\oxygen-agent.exe") -or !(Test-Path $cfg)) { throw 'Fehler beim Entfernen' }

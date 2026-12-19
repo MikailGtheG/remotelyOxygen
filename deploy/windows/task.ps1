@@ -11,14 +11,15 @@
   startet über genau diese Aufgabe neu) und auf Wunsch eine Firewall-Regel für private und Domänennetze.
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('Stop', 'Prepare', 'Register', 'Remove')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Stop', 'Prepare', 'Register', 'Remove', 'ConsoleUser')][string]$Action,
     [string]$Bin,
     [string]$Data,
     [ValidatePattern('^[^"\r\n]{1,256}$')][string]$User,
     [ValidateRange(1, 65535)][int]$Port = 2000,
     [ValidatePattern('^[0-9A-Fa-f.:/]{0,64}$')][string]$Firewall = '',
     [switch]$OpenNetwork,
-    [switch]$KeepFirewall
+    [switch]$KeepFirewall,
+    [string]$Out
 )
 $ErrorActionPreference = 'Stop'
 $task = 'remotelyOxygen'
@@ -48,6 +49,12 @@ function Protect-Data {
 }
 
 switch ($Action) {
+    # Installation als SYSTEM (GPO, Intune): Konto ermitteln, das gerade an der Konsole angemeldet ist
+    'ConsoleUser' {
+        $name = (Get-CimInstance Win32_ComputerSystem).UserName
+        if (-not $name) { $name = '' }
+        [IO.File]::WriteAllText($Out, $name, (New-Object Text.UTF8Encoding $false))
+    }
     'Stop' { Stop-Agent }
     'Prepare' { Protect-Data }
     'Remove' {

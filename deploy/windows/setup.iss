@@ -60,8 +60,58 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 var
   Existing: TInputOptionWizardPage;
   Config: TInputQueryWizardPage;
-  DataDir, InfoFile, Fingerprint, AccountName, PostError, EffectivePort: String;
+  DataDir, InfoFile, Fingerprint, AccountName, PostError, EffectivePort, NetParam: String;
   HasConfig: Boolean;
+
+// ---------------------------------------------------------------- Parameter für die automatische Verteilung
+//   /PORT=16500                  HTTPS-Port (Standard 16500; /OXYPORT= gilt weiter)
+//   /CONFIG=keep|unlimited|new   vorhandene Konfiguration: behalten (Standard), nur Uploadlimit aufheben, neu festlegen
+//   /LOGDAYS=90                  Audit-Protokoll aufbewahren (0 = unbegrenzt)
+//   /NETWORK=192.168.1.0/24      nur dieses Netz zulassen (Standard: alle Quelladressen); Firewall dann nur dafür
+//   /RESULT=C:\pfad\oxygen.ini   Ergebnis für Skripte: Port, Fingerabdruck, Fehler
+// Dazu die Inno-Setup-Schalter /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG= /DIR= /MERGETASKS="!firewall,desktop".
+
+function ParamConfig: String;
+begin
+  Result := Lowercase(Trim(ExpandConstant('{param:CONFIG|keep}')));
+end;
+
+function ParamPort: String;
+begin
+  Result := Trim(ExpandConstant('{param:PORT|}'));
+  if Result = '' then Result := Trim(ExpandConstant('{param:OXYPORT|16500}'));
+end;
+
+function ValidNet(S: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(S) <= 64;
+  for I := 1 to Length(S) do
+    if Pos(S[I], '0123456789abcdefABCDEF.:/') = 0 then Result := False;
+end;
+
+// Falsche Parameter beenden das Setup vor jeder Änderung (Rückgabecode 1), statt still etwas anderes zu tun.
+function InitializeSetup: Boolean;
+var
+  Problem: String;
+begin
+  Problem := '';
+  NetParam := Trim(ExpandConstant('{param:NETWORK|}'));
+  if (ParamConfig <> 'keep') and (ParamConfig <> 'unlimited') and (ParamConfig <> 'new') then
+    Problem := '/CONFIG= erlaubt keep, unlimited oder new.'
+  else if (StrToIntDef(ParamPort, 0) < 1) or (StrToIntDef(ParamPort, 0) > 65535) then
+    Problem := '/PORT= muss zwischen 1 und 65535 liegen.'
+  else if (StrToIntDef(ExpandConstant('{param:LOGDAYS|90}'), -1) < 0) or (StrToIntDef(ExpandConstant('{param:LOGDAYS|90}'), -1) > 3650) then
+    Problem := '/LOGDAYS= muss zwischen 0 und 3650 liegen.'
+  else if not ValidNet(NetParam) then
+    Problem := '/NETWORK= erwartet eine IP-Adresse oder ein Netz wie 192.168.1.0/24.';
+  Result := Problem = '';
+  if not Result then begin
+    Log('Parameterfehler: ' + Problem);
+    SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
+  end;
+end;
 
 function GetPort(Param: String): String;
 begin
@@ -83,14 +133,35 @@ begin
   Result := not KeepConfig;
 end;
 
+// Konto für die geplante Aufgabe. Als SYSTEM (Softwareverteilung) gibt es keinen sinnvollen Anmelder,
+// deshalb /USER= oder das gerade angemeldete Konto; sonst bleibt der Name leer und das Setup bricht ab.
+function ResolveAccount: String;
+var
+  Code: Integer;
+  Name: AnsiString;
+  OutFile: String;
+begin
+  Result := Trim(ExpandConstant('{param:USER|}'));
+  if Result <> '' then Exit;
+  if (CompareText(GetUserNameString, 'SYSTEM') <> 0) and (Copy(GetUserNameString, Length(GetUserNameString), 1) <> '$') then begin
+    Result := GetEnv('USERDOMAIN') + '\' + GetUserNameString;
+    Exit;
+  end;
+  OutFile := ExpandConstant('{tmp}\console-user.txt');
+  if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\task.ps1') + '" -Action ConsoleUser -Out "' + OutFile + '"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) and LoadStringFromFile(OutFile, Name) then
+    Result := Trim(UTF8Decode(Name)); // UTF-8 ohne BOM aus task.ps1
+end;
+
 procedure InitializeWizard;
 begin
   DataDir := ExpandConstant('{commonappdata}\remotelyOxygen');
   InfoFile := ExpandConstant('{tmp}\setup-result.ini');
   HasConfig := FileExists(DataDir + '\config.json');
-  AccountName := GetEnv('USERDOMAIN') + '\' + GetUserNameString;
   ExtractTemporaryFile('oxygen-setup.exe');
   ExtractTemporaryFile('task.ps1');
+  AccountName := ResolveAccount;
 
   Existing := CreateInputOptionPage(wpSelectDir, 'Vorhandene Installation', 'Es gibt bereits eine Konfiguration',
     'Zertifikat, Anmelderegeln und alle übrigen Einstellungen bleiben bei jeder Auswahl erhalten. ' +
@@ -98,15 +169,17 @@ begin
   Existing.Add('Einstellungen beibehalten (Port, Netz, Uploadlimit, Protokolle)');
   Existing.Add('Nur das Uploadlimit aufheben, übrige Einstellungen behalten');
   Existing.Add('Port und Protokolle neu festlegen, IP- und Uploadlimit aufheben');
-  Existing.SelectedValueIndex := 0;
+  if ParamConfig = 'unlimited' then Existing.SelectedValueIndex := 1
+  else if ParamConfig = 'new' then Existing.SelectedValueIndex := 2
+  else Existing.SelectedValueIndex := 0;
 
   Config := CreateInputQueryPage(Existing.ID, 'Verbindung', 'HTTPS-Port und Protokolle',
     'Alle Quelladressen dürfen die Anmeldung erreichen. Der Agent läuft für ' + AccountName +
     ' mit höchsten Rechten. Uploads sind unbegrenzt.');
   Config.Add('HTTPS-Port (1 bis 65535):', False);
   Config.Add('Protokolle aufbewahren in Tagen (0 = unbegrenzt):', False);
-  Config.Values[0] := ExpandConstant('{param:OXYPORT|16500}');
-  Config.Values[1] := '90';
+  Config.Values[0] := ParamPort;
+  Config.Values[1] := Trim(ExpandConstant('{param:LOGDAYS|90}'));
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -140,7 +213,8 @@ begin
     if Existing.Values[1] then Args := Args + ' -unlimited';
   end
   else begin
-    Args := Args + ' -all-addresses -port=' + IntToStr(StrToIntDef(Trim(Config.Values[0]), -1)) +
+    if NetParam <> '' then Args := Args + ' -network=' + NetParam else Args := Args + ' -all-addresses';
+    Args := Args + ' -port=' + IntToStr(StrToIntDef(Trim(Config.Values[0]), -1)) +
       ' -upload=0' +
       ' -days=' + IntToStr(StrToIntDef(Trim(Config.Values[1]), -1));
   end;
@@ -182,6 +256,10 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  if AccountName = '' then begin
+    Result := 'Kein Benutzerkonto für den Start des Agenten. Bei Installation als SYSTEM /USER=DOMÄNE\name angeben oder installieren, während ein Benutzer angemeldet ist.';
+    Exit;
+  end;
   Result := ConfigureAgent(True);
   if Result = '' then begin
     EffectivePort := GetIniString('Setup', 'Port', '', InfoFile);
@@ -190,6 +268,17 @@ begin
   end;
   if Result = '' then
     Result := RunTask(ExpandConstant('{tmp}\task.ps1'), '-Action Stop');
+end;
+
+// /RESULT=: Ergebnis für Verteilungsskripte (z. B. Fingerabdrücke aller Rechner einsammeln)
+procedure WriteResult;
+var
+  Path: String;
+begin
+  Path := Trim(ExpandConstant('{param:RESULT|}'));
+  if Path = '' then Exit;
+  SaveStringToFile(Path, '[remotelyOxygen]' + #13#10 + 'Computer=' + GetComputerNameString + #13#10 +
+    'Port=' + EffectivePort + #13#10 + 'Fingerprint=' + Fingerprint + #13#10 + 'Fehler=' + PostError + #13#10, False);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -210,6 +299,8 @@ begin
       '" -User "' + AccountName + '" -Port ' + GetPort('');
     if KeepConfig then
       Args := Args + ' -KeepFirewall'
+    else if WizardIsTaskSelected('firewall') and (NetParam <> '') then
+      Args := Args + ' -Firewall ' + NetParam
     else if WizardIsTaskSelected('firewall') then
       Args := Args + ' -OpenNetwork';
     PostError := RunTask(ExpandConstant('{app}\task.ps1'), Args);
@@ -224,6 +315,7 @@ begin
     Log(PostError);
     if not WizardSilent then MsgBox(PostError, mbError, MB_OK);
   end;
+  WriteResult;
 end;
 
 function GetCustomSetupExitCode: Integer;
