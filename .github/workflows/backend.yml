@@ -43,11 +43,10 @@ jobs:
           go build -o "$data/oxygen-helper" ./cmd/oxygen-helper
           "$data/oxygen-helper" -data "$data/helper" &
           helper=$!
-          sh build.sh
-          kill -0 "$helper"
+          go build -tags oxyfake -o "$data/test-agent" ./cmd/oxygen-agent
           # Dieselbe Prüfung mit den tatsächlich eingebetteten Dateien des Testbuilds.
-          /tmp/oxy-test -data "$data" -init >/dev/null
-          OXY_TEST_USERS="test:$(openssl rand -hex 24):S-1-5-21-9" /tmp/oxy-test -data "$data" -listen 127.0.0.1:18510 &
+          "$data/test-agent" -data "$data" -init >/dev/null
+          OXY_TEST_USERS="test:$(openssl rand -hex 24):S-1-5-21-9" "$data/test-agent" -data "$data" -listen 127.0.0.1:18510 &
           agent=$!
           for i in {1..50}; do
             kill -0 "$agent"
@@ -55,6 +54,11 @@ jobs:
             sleep 0.2
           done
           python3 -I test/login_start.py --port 18510
+          kill "$agent"
+          wait "$agent" || true
+          agent=""
+          kill -0 "$helper"
+          sh build.sh
   race:
     runs-on: ubuntu-latest
     timeout-minutes: 10

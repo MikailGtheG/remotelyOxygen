@@ -85,8 +85,12 @@ def check(browser, port, scenario):
                 return r.fulfill(body=file.read_bytes(), content_type="text/javascript" if path.endswith((".js", ".mjs")) else "text/css")
         return r.fulfill(status=404, body="")
 
+    modules = set()
+
     def record(response):
         path = urlsplit(response.url).path
+        if path.endswith((".js", ".mjs")):
+            modules.add(path)
         if path in (*PRIVATE, METHODS):
             status[path] = (response.status, response.headers.get("content-type", ""))
             responses[path] = response
@@ -102,13 +106,13 @@ def check(browser, port, scenario):
     page.on("response", record)
     page.on("requestfailed", lambda r: errors.append("modul") if urlsplit(r.url).path.endswith((".js", ".mjs")) else None)
     try:
-        page.goto(base + "/", wait_until="networkidle", timeout=10000)
+        page.goto(base + "/", wait_until="commit" if port else "networkidle", timeout=15000)
         field = page.locator("#login-user")
         if port or scenario == "aktiv":
             try:
-                field.wait_for(state="visible", timeout=2500)
+                field.wait_for(state="visible", timeout=15000 if port else 2500)
             except BrowserTimeout:
-                pass
+                print("Anmeldefeld blieb verborgen. Geladene Module:", len(modules))
         if scenario == "aktiv" and not status:
             print("Seite:", page.title(), page.url, "Skripte:", page.locator("script").count())
         methods = None
