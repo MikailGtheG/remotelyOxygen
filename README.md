@@ -55,7 +55,7 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 
 ### Windows (grafischer Installer)
 
-Der Agent läuft im Hintergrund ohne Konsolenfenster (Ausgaben stehen in `C:\ProgramData\remotelyOxygen\agent.log`). Das Symbol im Infobereich öffnet per Klick ein Menü für Status, Neustart und Beenden. Solange jemand fernsteuert oder zusieht, zeigt ein Hinweis unten rechts über dem Infobereich die Kontonamen, wie bei RA; er lässt sich nicht wegklicken.
+Der Agent läuft im Hintergrund ohne Konsolenfenster (Ausgaben stehen in `C:\ProgramData\remotelyOxygen\agent.log`). Das Symbol im Infobereich öffnet per Klick ein Menü für Status, Neustart und Beenden. Solange jemand fernsteuert oder zusieht, zeigt ein halbtransparenter Hinweis oben mittig die Anzahl und die Kontonamen. Klicks gehen an die Anwendung darunter. Im Infobereich kennzeichnet ein blauer Monitor den Agenten und ein gelber Ordner den Oxygen-Helfer.
 
 1. Aus den [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) **remotelyOxygen-Setup.exe** laden und den SHA-256-Wert mit `remotelyOxygen-Setup.exe.sha256` vergleichen (`Get-FileHash .\remotelyOxygen-Setup.exe`). Das Setup enthält genau die Programme, die gegen das signierte `manifest.json` geprüft wurden. Eine Authenticode-Signatur hat es noch nicht, deshalb warnt SmartScreen beim ersten Start.
 2. Setup starten und die Administratorabfrage bestätigen. Es wählt automatisch x64 oder ARM64.

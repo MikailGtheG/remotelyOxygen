@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/MikailGtheG/remotelyOxygen/internal/trayicon"
 	"github.com/MikailGtheG/remotelyOxygen/internal/web"
 )
 
@@ -55,22 +56,20 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 	call := u.NewProc
 	notify := syscall.NewLazyDLL("shell32.dll").NewProc("Shell_NotifyIconW")
 	// Das Statusfenster ist bei Fernzugriff auch ohne geöffnete Menüleiste sichtbar.
-	// Wie bei RA unten rechts über dem Infobereich: Arbeitsbereich ohne Taskleiste abfragen
-	const bw, bh, margin = 400, 48, 12
-	var work struct{ left, top, right, bottom int32 }
-	x, y := int32(12), int32(12)
-	if ok, _, _ := call("SystemParametersInfoW").Call(0x30, 0, uintptr(unsafe.Pointer(&work)), 0); ok != 0 { // SPI_GETWORKAREA
-		x, y = work.right-bw-margin, work.bottom-bh-margin
-	}
-	hwnd, _, err := call("CreateWindowExW").Call(0x08000088, uintptr(unsafe.Pointer(wide("STATIC"))),
-		uintptr(unsafe.Pointer(wide("remotelyOxygen"))), 0x80800201, uintptr(x), uintptr(y), bw, bh, 0, 0, 0, 0)
+	// WS_EX_NOACTIVATE | LAYERED | TRANSPARENT | TOOLWINDOW | TOPMOST
+	hwnd, _, err := call("CreateWindowExW").Call(0x080800a8, uintptr(unsafe.Pointer(wide("STATIC"))),
+		uintptr(unsafe.Pointer(wide("remotelyOxygen"))), 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0)
 	if hwnd == 0 {
 		log.Fatalf("Statusfenster: %v", err)
 	}
 	defer call("DestroyWindow").Call(hwnd)
-	right, bottom := x+bw+margin, y+bh+margin
-	chatWin := newChatWin(ws.Chat(), hwnd, right, bottom)
-	icon, _, _ := call("LoadIconW").Call(0, 32512)
+	area := workArea(u)
+	chatWin := newChatWin(ws.Chat(), hwnd, area.right, area.bottom)
+	icon, release := trayicon.Agent.Load()
+	defer release()
+	banner := accessBanner{user: u, gdi: syscall.NewLazyDLL("gdi32.dll"), hwnd: hwnd, icon: icon}
+	banner.init()
+	defer banner.close()
 	d := iconData{window: hwnd, id: 1, flags: 7, code: 0x8010, icon: icon}
 	d.size = uint32(unsafe.Sizeof(d))
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
@@ -90,22 +89,16 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 	taskbar, _, _ := call("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
 	var original uintptr
 	var restart bool
-	last := ""
 	refresh := func() {
 		names := ws.RemoteUsers()
-		label := status
+		label := ""
 		if len(names) != 0 {
 			label = fmt.Sprintf("Fernzugriff aktiv (%d) · %s", len(names), strings.Join(names, ", "))
 		}
-		if label != last {
-			call("SetWindowTextW").Call(hwnd, uintptr(unsafe.Pointer(wide(label))))
-			last = label
+		if len(names) == 0 && !installed {
+			label = status
 		}
-		if len(names) > 0 || !installed {
-			call("ShowWindow").Call(hwnd, 4)
-		} else {
-			call("ShowWindow").Call(hwnd, 0)
-		}
+		banner.update(label)
 	}
 	menu := func() {
 		m, _, _ := call("CreatePopupMenu").Call()
@@ -137,6 +130,10 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 	}
 	proc := syscall.NewCallback(func(h, msg, w, l uintptr) uintptr {
 		switch {
+		case msg == 0xf: // WM_PAINT
+			banner.paint()
+		case msg == 0x14: // WM_ERASEBKGND
+			return 1
 		case msg == 0x113:
 			if !installed {
 				installed = add()
