@@ -20,6 +20,7 @@ import (
 	"github.com/MikailGtheG/remotelyOxygen/internal/alerts"
 	"github.com/MikailGtheG/remotelyOxygen/internal/audit"
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
+	"github.com/MikailGtheG/remotelyOxygen/internal/chat"
 	"github.com/MikailGtheG/remotelyOxygen/internal/config"
 	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
 	"github.com/MikailGtheG/remotelyOxygen/internal/files"
@@ -76,6 +77,7 @@ type Server struct {
 	notifyMu sync.Mutex
 	notified map[string]time.Time
 	watchers map[string]int
+	chat     *chat.Hub
 }
 
 func New(o Options) *Server {
@@ -92,6 +94,16 @@ func New(o Options) *Server {
 		s.o.Admin = o.Admin
 	}
 	s.admin = admin.NewHandler(o.Admin, s.auditReq)
+	s.chat = chat.New()
+	// Alte Schnittstelle „Nachricht an den Benutzer“ landet ebenfalls im Chat
+	s.admin.SendMessage = func(r *http.Request, text string) error {
+		from := ""
+		if sess := s.sessions.FromRequest(r); sess != nil {
+			from = sess.Name
+		}
+		_, err := s.chat.SendRemote(from, text)
+		return err
+	}
 	s.files = &files.Handler{MaxUpload: int64(o.Cfg.UploadMaxMB) << 20, Audit: s.auditReq}
 	s.sampler = sys.StartSampler(2*time.Second, 120)
 	s.pf = portfwd.New()
@@ -360,6 +372,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc(rt.Method+" "+rt.Path, s.require(admin, plain(rt.Fn)))
 	}
 	s.manageRoutes(mux)
+	mux.HandleFunc("GET /api/chat", s.require(view, s.handleChatGet))
+	mux.HandleFunc("POST /api/chat", s.require(view, s.handleChatSend))
+	mux.HandleFunc("GET /api/chat/ws", s.require(view, s.handleChatWS))
 	mux.HandleFunc("POST /api/remote/annotation", s.require(admin, s.handleAnnotation))
 	mux.HandleFunc("GET /api/remote/modes", s.require(admin, s.handleModes))
 	mux.HandleFunc("POST /api/remote/mode", s.require(admin, s.handleSetMode))
@@ -413,4 +428,4 @@ func (s *Server) acquire(pool chan struct{}, sess *auth.Session, stream bool) (f
 	}
 }
 
-var guestPaths = map[string]bool{"/api/activity": true, "/api/me": true, "/api/remote/stream": true, "/api/remote/input": true, "/auth/logout": true, "/api/sys/info": true}
+var guestPaths = map[string]bool{"/api/activity": true, "/api/me": true, "/api/chat": true, "/api/chat/ws": true, "/api/remote/stream": true, "/api/remote/input": true, "/auth/logout": true, "/api/sys/info": true}

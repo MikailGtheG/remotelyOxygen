@@ -15,7 +15,9 @@ import (
 type Handler struct {
 	Sys   System
 	Audit func(r *http.Request, action string, detail map[string]string)
-	slots chan struct{} // begrenzt gleichzeitige Abfragen (PowerShell, systemctl)
+	// SendMessage leitet „Nachricht an den Benutzer“ in den Chat (Absender aus der Sitzung der Anfrage).
+	SendMessage func(r *http.Request, text string) error
+	slots       chan struct{} // begrenzt gleichzeitige Abfragen (PowerShell, systemctl)
 }
 
 func NewHandler(s System, audit func(*http.Request, string, map[string]string)) *Handler {
@@ -341,11 +343,16 @@ func (h *Handler) message(w http.ResponseWriter, r *http.Request) {
 		fail(w, errors.New("Nachricht leer oder zu lang (höchstens 2000 Zeichen)"))
 		return
 	}
-	if err := h.Sys.Message("Nachricht vom Administrator", t); err != nil {
+	if h.SendMessage != nil { // neuer Weg: Chat mit Antwortmöglichkeit
+		if err := h.SendMessage(r, t); err != nil {
+			fail(w, err)
+			return
+		}
+	} else if err := h.Sys.Message("Nachricht vom Administrator", t); err != nil {
 		fail(w, err)
 		return
 	}
-	h.audit(r, "admin.message", "text", t)
+	h.audit(r, "admin.message", "chars", strconv.Itoa(len([]rune(t))))
 	writeJSON(w, map[string]string{"ok": "1"})
 }
 

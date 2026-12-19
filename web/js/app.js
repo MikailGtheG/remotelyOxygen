@@ -11,6 +11,7 @@ import { serverViews } from './views/server.js';
 import { perfViews } from './views/perf.js';
 import { securityViews } from './views/security.js';
 import { stateTag } from './ui.js';
+import { startChat, stopChat } from './chat.js';
 
 applyTheme();
 
@@ -133,6 +134,7 @@ function buildNav() {
 
 async function showLogin(message) {
   state.me = null;
+  stopChat();
   lastActivity = -Infinity;
   if (cleanup) { try { cleanup(); } catch (_) { /* Ansicht ist schon weg */ } cleanup = null; }
   stopMini();
@@ -186,6 +188,7 @@ $('login-form').addEventListener('submit', async (e) => {
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch (_) { /* egal */ }
   state.me = null;
+  stopChat();
   if (cleanup) { cleanup(); cleanup = null; }
   history.replaceState(null, '', '/');
   showLogin('Sie wurden abgemeldet.');
@@ -272,6 +275,7 @@ async function start() {
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
   buildNav();
+  startChat();
   stopMini();
   $('app').classList.toggle('guest', !!state.me.features.guest);
   if (!state.me.features.guest) { // Gäste sehen nur die Fernsteuerung

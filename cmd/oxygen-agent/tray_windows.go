@@ -68,6 +68,8 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 		log.Fatalf("Statusfenster: %v", err)
 	}
 	defer call("DestroyWindow").Call(hwnd)
+	right, bottom := x+bw+margin, y+bh+margin
+	chatWin := newChatWin(ws.Chat(), hwnd, right, bottom)
 	icon, _, _ := call("LoadIconW").Call(0, 32512)
 	d := iconData{window: hwnd, id: 1, flags: 7, code: 0x8010, icon: icon}
 	d.size = uint32(unsafe.Sizeof(d))
@@ -111,7 +113,10 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 			return
 		}
 		defer call("DestroyMenu").Call(m)
-		for i, item := range []string{"Status anzeigen", "Agent neu starten", "Agent beenden"} {
+		for i, item := range []string{"Status anzeigen", "Agent neu starten", "Agent beenden", "Chat öffnen"} {
+			if i == 3 && chatWin == nil {
+				continue
+			}
 			call("AppendMenuW").Call(m, 0, uintptr(i+1), uintptr(unsafe.Pointer(wide(item))))
 		}
 		var pt struct{ x, y int32 }
@@ -126,6 +131,8 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 		case 2, 3:
 			restart = id == 2
 			call("PostQuitMessage").Call(0)
+		case 4:
+			chatWin.open(true)
 		}
 	}
 	proc := syscall.NewCallback(func(h, msg, w, l uintptr) uintptr {
@@ -137,6 +144,12 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 			refresh()
 		case msg == 0x8010 && (l == 0x205 || l == 0x202), msg == 0x205:
 			menu()
+		case msg == wmAppChatOpen && chatWin != nil:
+			chatWin.open(false)
+		case msg == wmAppChatRefresh && chatWin != nil:
+			if visible, _, _ := procIsWindowVisible.Call(chatWin.hwnd); visible != 0 {
+				chatWin.render()
+			}
 		case msg == taskbar && taskbar != 0:
 			installed = add()
 			refresh()
@@ -164,6 +177,9 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 		r, _, _ := call("GetMessageW").Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		if int32(r) <= 0 {
 			break
+		}
+		if chatWin != nil && chatWin.dialogMessage(unsafe.Pointer(&msg)) {
+			continue
 		}
 		call("TranslateMessage").Call(uintptr(unsafe.Pointer(&msg)))
 		call("DispatchMessageW").Call(uintptr(unsafe.Pointer(&msg)))

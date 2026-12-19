@@ -29,6 +29,9 @@ import (
 // version wird beim Release-Build per -ldflags "-X main.version=…" gesetzt.
 var version = "0.2.0-dev"
 
+// attachLocalChat verbindet den Chat mit der Gegenstelle vor Ort (Windows: Chatfenster im Infobereich).
+var attachLocalChat func(ws *web.Server)
+
 var runAgent = func(srv *http.Server, ln net.Listener, _ *web.Server) {
 	log.Fatal(srv.ServeTLS(ln, "", ""))
 }
@@ -160,5 +163,8 @@ func main() {
 		log.Fatalf("Port %s: %v", cfg.Listen, err)
 	}
 	log.Printf("remotelyOxygen %s auf https://%s – Zertifikat SHA-256 %s", version, cfg.Listen, fp)
+	if attachLocalChat != nil {
+		attachLocalChat(ws)
+	}
 	runAgent(srv, ln, ws)
 }

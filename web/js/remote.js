@@ -1,6 +1,7 @@
 import { h, wsUrl, toast, state, api } from './util.js';
 import { handleError } from './app.js';
 import { icon } from './icons.js';
+import { chatPanel, watchUnread } from './chat.js';
 
 // Bildqualität: JPEG-Qualität und Anteil der angezeigten Größe, die übertragen wird
 const QUALITY = { hoch: [80, 1], mittel: [60, 1], niedrig: [50, 0.75], minimal: [40, 0.5] };
@@ -189,6 +190,31 @@ export function remoteView(main, me, { monitor = false } = {}) {
     else root.requestFullscreen({ navigationUI: 'hide' }).then(() => { if (admin && navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {}); }).catch(() => toast('Vollbild wurde vom Browser abgelehnt', true));
   }
   const closeBtn = tbtn('close', 'Fernsteuerung beenden', () => { location.hash = '#/dashboard'; });
+
+  // Chat mit dem Benutzer am Rechner als Seitenleiste (wie in der RA-Fernsteuerung)
+  const side = h('aside', { class: 'rside hidden', 'aria-label': 'Chat' });
+  const chatBtn = tbtn('chat', 'Chat mit dem Benutzer am Rechner', () => toggleChat());
+  chatBtn.setAttribute('aria-pressed', 'false');
+  const chatCount = h('span', { class: 'nbadge hidden' });
+  chatBtn.append(chatCount);
+  let chatClose = null;
+  function toggleChat(force) {
+    const open = force !== undefined ? force : !chatClose;
+    if (open && !chatClose) {
+      side.classList.remove('hidden');
+      side.replaceChildren(h('div', { class: 'rside-h' }, h('b', {}, 'Chat'), h('span', { class: 'grow' }), tbtn('close', 'Chat schließen', () => toggleChat(false))));
+      chatClose = chatPanel(side, { compact: true });
+      side.querySelector('textarea').focus();
+    } else if (!open && chatClose) {
+      chatClose(); chatClose = null;
+      side.classList.add('hidden');
+      img.focus();
+    }
+    chatBtn.setAttribute('aria-pressed', String(!!chatClose));
+    if (chatClose) chatCount.classList.add('hidden');
+    requestAnimationFrame(layout);
+  }
+  const stopUnread = watchUnread((n) => { chatCount.textContent = n > 9 ? '9+' : String(n); chatCount.classList.toggle('hidden', !n || !!chatClose); });
   if (!admin) { cadBtn.disabled = true; keysMenu.firstChild.disabled = true; }
 
   // Teilnehmer mit ihrer Mauszeigerfarbe (nur wenn mehrere verbunden sind)
@@ -213,9 +239,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
     lensBtn, lensLvl, scaleMenu,
     admin ? h('span', { class: 'sepv' }) : null, admin ? penBtn : null, admin ? laserBtn : null, admin ? drawExtras : null,
     h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor ? clipMenu : null,
-    h('span', { class: 'sepv' }), optMenu, fullBtn, closeBtn);
+    h('span', { class: 'sepv' }), monitor ? null : chatBtn, optMenu, fullBtn, closeBtn);
   const hotzone = h('div', { class: 'hotzone', 'aria-hidden': 'true' }); // im Vollbild: Leiste erscheint am oberen Rand
-  const root = h('div', { class: 'remote' }, bar, secureBar, stage, hotzone);
+  const root = h('div', { class: 'remote' }, bar, secureBar, h('div', { class: 'rbody' }, stage, side), hotzone);
   main.append(root);
   document.addEventListener('click', closeMenus);
 
@@ -500,6 +526,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
   return () => {
     alive = false;
     ro.disconnect();
+    stopUnread();
+    if (chatClose) chatClose();
     clearInterval(statTimer);
     clearTimeout(hideTimer);
     clearTimeout(layout.pending);

@@ -1,5 +1,6 @@
 // Sicherheit: Zugriffssteuerung, IP-Adressen sperren, IP-Filterung, Zertifikat, Windows-Kennwort, Aktive Sitzungen.
 // Desktopfreigabe (Einladungen) und Dialog (Nachricht an den Benutzer).
+import { chatPanel } from '../chat.js';
 import { h, api, toast, fmtDate, state } from '../util.js';
 import { icon } from '../icons.js';
 import { handleError } from '../app.js';
@@ -165,22 +166,9 @@ function shareView(main) {
 // ------------------------------------------------------------------ Dialog
 
 function dialogView(main) {
-  const p = page(main, 'Dialog', { sub: 'Nachricht an den Benutzer am Rechner senden' });
-  const ta = h('textarea', { rows: '4', maxlength: '2000', placeholder: 'Ihre Nachricht erscheint als Fenster auf dem Bildschirm des Rechners.' });
-  const log = h('ol', { class: 'chat' });
-  const send = tool('send', 'Senden', async () => {
-    const text = ta.value.trim();
-    if (!text) return;
-    send.disabled = true;
-    if (await post('/api/admin/message', { text })) {
-      log.append(h('li', {}, h('span', { class: 'muted' }, new Date().toLocaleTimeString('de-DE') + ' · ' + state.me.name), h('p', {}, text)));
-      ta.value = '';
-    }
-    send.disabled = false;
-  }, { primary: true });
-  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send.click(); });
-  p.append(h('section', { class: 'panel' }, log, ta, h('div', { class: 'bar' }, h('span', { class: 'muted' }, 'Strg+Eingabe zum Senden'), h('span', { class: 'grow' }), send)),
-    note('Antworten des Benutzers sind mit dem Windows-Dienst (Phase 2) möglich; bis dahin erscheint die Nachricht als Hinweisfenster.'));
+  const p = page(main, 'Dialog', { sub: 'Chat mit dem Benutzer am Rechner' });
+  p.classList.add('page-fill');
+  return chatPanel(p);
 }
 
 export const securityViews = {

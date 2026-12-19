@@ -256,7 +256,11 @@ func (s *Server) notifyRemote(sess *auth.Session) {
 	}
 	s.notified[sess.ID] = time.Now()
 	s.notifyMu.Unlock()
-	_ = s.admin.Sys.Message("remotelyOxygen", sess.Name+" ist per Fernsteuerung mit diesem Rechner verbunden.")
+	// Mit Chatfenster vor Ort reicht der Hinweis im Chat (und die Anzeige unten rechts) – keine Meldungsbox.
+	s.chat.Note(sess.Name + " hat die Fernsteuerung gestartet.")
+	if !s.chat.Since(s.chat.Last()).Window {
+		_ = s.admin.Sys.Message("remotelyOxygen", sess.Name+" ist per Fernsteuerung mit diesem Rechner verbunden.")
+	}
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
