@@ -206,11 +206,11 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer, name string) {
 			release()
 			continue
 		}
-		rm.inMu.Lock()
-		if m.T == "an" { // Whiteboard, Laser, Rückgängig, Löschen
+		if m.T == "an" { // Whiteboard, Laser, Rückgängig, Löschen: ändert nur das Bild, nie die Eingabe
 			rm.Annotate(viewer, Annotation{Tool: m.Tool, X: m.X, Y: m.Y, Pts: m.Pts})
 			continue
 		}
+		rm.inMu.Lock()
 		switch m.T {
 		case "m":
 			rm.move(m)

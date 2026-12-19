@@ -209,10 +209,36 @@ td .acts button.x:hover { background: var(--silver-1); color: var(--err); }
 .rel { position: relative; }
 .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; background: #1c1c1c; }
 .stage.native { overflow: auto; align-items: flex-start; justify-content: flex-start; }
-img.screen { display: block; max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; cursor: default; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); }
-.stage.native img.screen { max-width: none; max-height: none; }
+/* Bild und Zeichenfläche liegen deckungsgleich im Rahmen; die Größe setzt remote.js je nach Skalierung */
+.frame { position: relative; flex: none; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); }
+.remote.fs .frame { box-shadow: none; }
+img.screen { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; cursor: default; }
 img.screen:focus { outline: 2px solid var(--blue); outline-offset: -2px; }
-.stage.lens-on img.screen { cursor: crosshair; }
+.remote.fs img.screen:focus { outline: 0; }
+canvas.ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.stage.lens-on img.screen, .stage.drawing img.screen { cursor: crosshair; }
+.nodisplay { margin: auto; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: var(--s2); text-align: center; color: #cfcfcf; font-size: 13px; }
+.nodisplay b { color: #f0f0f0; font-size: 15px; font-weight: 600; }
+.nodisplay svg.i { width: 32px; height: 32px; color: #8a8a8a; }
+
+/* Vollbild wie RA: nur der Bildschirm, die Leiste erscheint am oberen Rand */
+.remote.fs { position: relative; }
+.remote.fs .rbar { position: absolute; top: 0; left: 50%; transform: translate(-50%, -100%); width: min(1100px, 100%); z-index: 40;
+  border: 1px solid #3a3a3a; border-top: 0; border-radius: 0 0 var(--r) var(--r); box-shadow: 0 8px 24px rgba(0,0,0,.5); transition: transform .16s ease-out; }
+.remote.fs.peek .rbar, .remote.fs .rbar:focus-within { transform: translate(-50%, 0); }
+.hotzone { display: none; }
+.remote.fs .hotzone { display: block; position: absolute; top: 0; left: 0; right: 0; height: 4px; z-index: 39; }
+.remote.fs .securebar { position: absolute; bottom: 0; left: 0; right: 0; z-index: 35; }
+
+/* Teilnehmer mit ihrer Mauszeigerfarbe */
+.peers { display: flex; align-items: center; gap: var(--s2); margin-left: var(--s4); font-size: 12.5px; color: #cfcfcf; min-width: 0; overflow: hidden; }
+.peer { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: #2b2b2b; white-space: nowrap; }
+.peer .sw { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+.peer.me { color: #9a9a9a; }
+.rgroup { display: inline-flex; align-items: center; gap: 4px; }
+.menu .mi.radio { gap: var(--s2); }
+.menu .mi.radio.sel { background: #0b3a55; color: #7fd2ff; }
+.rbtn[aria-pressed="true"] { background: #0b3a55; color: #7fd2ff; }
 canvas.lens { box-sizing: border-box; width: 240px; height: 240px; position: fixed; pointer-events: none; z-index: 30; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 10px 30px rgba(0,0,0,.5); }
 .securebar { background: var(--yellow-l); color: var(--yellow-d); font-size: 13px; padding: 6px 14px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
 

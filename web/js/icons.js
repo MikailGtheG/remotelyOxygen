@@ -1,5 +1,12 @@
 // Eigene, schlichte Linien-Icons (24×24) im Stil von Windows 11. Keine fremden Icon-Sätze.
 const P = {
+  pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
+  laser: 'M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1',
+  undo: 'M9 8H4V3M4 8a8 8 0 1 1 2.3 7.7',
+  eraser: 'M8 20h12M5 15l8-8 5 5-6 6H8zM10 10l5 5',
+  stretch: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M8 12h8M8 12l2-2M8 12l2 2M16 12l-2-2M16 12l-2 2',
+  native: 'M4 4h16v16H4zM8 9v6M8 9l-1 1M12 10v.01M12 14v.01M16 9v6M16 9l-1 1',
+  resolution: 'M3 5h18v11H3zM8 20h8M12 16v4M7 9h3M7 9v3M17 12h-3M17 12V9',
   dashboard: 'M4 13a8 8 0 1 1 16 0M12 13l4-4M7 17h10',
   remote: 'M3 5h18v11H3zM8 20h8M12 16v4',
   files: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',

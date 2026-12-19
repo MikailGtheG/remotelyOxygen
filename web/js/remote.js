@@ -2,42 +2,57 @@ import { h, wsUrl, toast, state, api } from './util.js';
 import { handleError } from './app.js';
 import { icon } from './icons.js';
 
-const QUALITY = { hoch: [100, 80], mittel: [100, 60], niedrig: [75, 50], minimal: [50, 40] };
+// Bildqualität: JPEG-Qualität und Anteil der angezeigten Größe, die übertragen wird
+const QUALITY = { hoch: [80, 1], mittel: [60, 1], niedrig: [50, 0.75], minimal: [40, 0.5] };
+const SCALE = {
+  fit: ['fit', 'Einpassen', 'Ganzer Bildschirm sichtbar, Seitenverhältnis bleibt'],
+  stretch: ['stretch', 'Strecken', 'Füllt den ganzen Bereich, auch bei anderem Seitenverhältnis'],
+  native: ['native', 'Originalgröße (1:1)', 'Ein Bildpunkt pro Bildpunkt, mit Bildlaufleisten'],
+};
 const STORE = 'oxygen.remote';
-const DEFAULTS = { fps: 15, quality: 'hoch', fit: true, lens: 0, autoClose: true };
+const DEFAULTS = { fps: 15, quality: 'hoch', scale: 'fit', fsScale: 'stretch', lens: 0, autoClose: true };
 
 function loadCfg() {
-  try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}')); }
-  catch (_) { return { ...DEFAULTS }; }
+  try {
+    const c = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(STORE) || '{}'));
+    if (typeof c.fit === 'boolean') { c.scale = c.fit ? 'fit' : 'native'; delete c.fit; } // ältere Einstellung übernehmen
+    if (!SCALE[c.scale]) c.scale = 'fit';
+    if (!SCALE[c.fsScale]) c.fsScale = 'stretch';
+    return c;
+  } catch (_) { return { ...DEFAULTS }; }
 }
 function saveCfg(c) { try { localStorage.setItem(STORE, JSON.stringify(c)); } catch (_) { /* egal */ } }
 
 // Symbolleisten-Knopf mit Tooltip (wie die Icon-Leiste der RA-Fernsteuerung)
 const tbtn = (name, title, onclick, label) => h('button', { class: 'rbtn', title, 'aria-label': title, onclick }, icon(name), label || null);
+const N = 10000; // gemeinsame Koordinaten für Markierungen
 
 export function remoteView(main, me, { monitor = false } = {}) {
   const cfg = loadCfg();
   // Eingabe erlaubt: Admins und eingeladene Gäste mit Bedienrecht (nie bei der Überwachung)
   const admin = (me.role === 'admin' || !!(me.features.guest && me.features.control)) && !monitor;
+  const canModes = admin && me.role === 'admin' && !!me.features.modes;
   const host = (state.info && state.info.hostname) || location.hostname;
   let screens = me.features.screens || { w: 0, h: 0 };
-  let ws = null, alive = true, wsOk = false, secure = false;
+  let ws = null, alive = true, wsOk = false, secure = false, noDisplay = false;
+  let tool = null; // null = Fernsteuerung, 'pen' = Whiteboard, 'laser' = Laserpointer
 
   // ---------------- Grundgerüst
   const dot = h('span', { class: 'dot', title: 'Verbindung wird aufgebaut' });
   const img = h('img', { class: 'screen', alt: 'Bildschirm von ' + host, tabindex: '0', draggable: 'false' });
-  const stage = h('div', { class: 'stage' + (cfg.fit ? '' : ' native') }, img);
+  const ink = h('canvas', { class: 'ink' }); // sofortige Vorschau eigener Striche, bis der Agent sie im Bild zeigt
+  const frame = h('div', { class: 'frame' }, img, ink);
+  const stage = h('div', { class: 'stage' }, frame);
   const secureBar = h('div', { class: 'securebar hidden' }, icon('security'),
-    'Sperrbildschirm oder Benutzerkontensteuerung aktiv – Eingaben sind erst mit dem Windows-Dienst (Phase 2) möglich.');
+    'Sperrbildschirm oder Benutzerkontensteuerung aktiv – Eingaben sind erst mit dem Windows-Dienst (Phase 2b) möglich.');
+  const nodisp = h('div', { class: 'nodisplay hidden', role: 'status' }, icon('remote'),
+    h('b', {}, 'Keine aktive Anzeige'),
+    h('span', {}, 'Windows stellt gerade keinen Bildschirm bereit (kein Monitor angeschlossen oder Anzeige aus). Die Verbindung wird automatisch wieder aufgenommen.'));
+  stage.append(nodisp);
 
   const lensBtn = tbtn('lens', 'Lupe (L)', () => setLens(cfg.lens ? 0 : 2));
   const lensLvl = h('select', { class: 'hidden', title: 'Vergrößerung', onchange: () => setLens(Number(lensLvl.value)) },
     ...[2, 3, 4, 6].map((n) => h('option', { value: n }, n + '×')));
-  const fitBtn = tbtn(cfg.fit ? 'full' : 'fit', cfg.fit ? 'Originalgröße (1:1)' : 'An Fenster anpassen', () => {
-    cfg.fit = !cfg.fit; saveCfg(cfg); stage.classList.toggle('native', !cfg.fit);
-    fitBtn.replaceChildren(icon(cfg.fit ? 'full' : 'fit'));
-    fitBtn.title = cfg.fit ? 'Originalgröße (1:1)' : 'An Fenster anpassen';
-  });
   const cadBtn = tbtn('cad', 'Strg+Alt+Entf senden', () => special('{CAD}'));
 
   // Menüs
@@ -54,10 +69,20 @@ export function remoteView(main, me, { monitor = false } = {}) {
     wrap.append(b);
     return wrap;
   };
+
+  // Skalierung: Einpassen, Strecken, 1:1 – getrennt für Fenster und Vollbild gespeichert
+  const fullscreen = () => document.fullscreenElement === root;
+  const scaleKey = () => (fullscreen() ? 'fsScale' : 'scale');
+  const scaleMenu = menuBtn(SCALE[cfg.scale][0], 'Skalierung', () => Object.entries(SCALE).map(([k, [ic, label, hint]]) =>
+    h('button', { class: 'mi radio' + (cfg[scaleKey()] === k ? ' sel' : ''), role: 'menuitemradio', 'aria-checked': String(cfg[scaleKey()] === k), title: hint,
+      onclick: () => { cfg[scaleKey()] = k; saveCfg(cfg); closeMenus(); layout(); } }, icon(ic), label)));
+  const scaleBtn = scaleMenu.firstChild;
+
   const keysMenu = menuBtn('keys', 'Tastenkombinationen', () => [
     ['Strg+Alt+Entf', '{CAD}'], ['Alt+Tab', '%{TAB}'], ['Windows-Taste (Start)', '^{ESC}'], ['Windows+R (Ausführen)', '#r'],
     ['Windows+E (Explorer)', '#e'], ['Windows+L (Sperren)', '#l'], ['Strg+Umschalt+Esc (Task-Manager)', '^+{ESC}'], ['Alt+F4', '%{F4}'],
   ].map(([l, k]) => h('button', { class: 'mi', onclick: () => { closeMenus(); special(k); } }, l)));
+
   const optMenu = menuBtn('options', 'Optionen', () => {
     const q = h('select', { onchange: () => { cfg.quality = q.value; saveCfg(cfg); startStream(); } },
       ...Object.keys(QUALITY).map((k) => h('option', { value: k, selected: k === cfg.quality }, k[0].toUpperCase() + k.slice(1))));
@@ -67,15 +92,45 @@ export function remoteView(main, me, { monitor = false } = {}) {
     const send = () => { if (t.value) { ws && wsSend({ t: 'txt', s: t.value }); t.value = ''; closeMenus(); img.focus(); } };
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
     const ac = h('input', { type: 'checkbox', checked: cfg.autoClose, onchange: () => { cfg.autoClose = ac.checked; saveCfg(cfg); } });
-    return [
+    const items = [
       h('label', {}, 'Bildqualität', q),
       h('label', {}, 'Bildrate', f),
-      h('hr'),
+    ];
+    if (canModes) items.push(resolutionField());
+    items.push(h('hr'),
       h('div', { class: 'row' }, t, h('button', { class: 'mi', disabled: !admin, onclick: send }, 'Senden')),
       h('hr'),
-      h('label', {}, 'Verbinden-Dialog automatisch schließen', ac),
-    ];
+      h('label', {}, 'Verbinden-Dialog automatisch schließen', ac));
+    return items;
   }, 'Optionen');
+
+  // Bildschirmauflösung des Rechners (wie RA): gilt bis zum Ende der letzten Fernsteuerung
+  function resolutionField() {
+    const sel = h('select', { disabled: true, 'aria-label': 'Bildschirmauflösung' }, h('option', {}, 'wird geladen …'));
+    api('/api/remote/modes').then((r) => {
+      const cur = r.current.w + '×' + r.current.h;
+      sel.replaceChildren(
+        h('option', { value: 'restore' }, r.changed ? 'Windows-Einstellung wiederherstellen' : 'Windows-Einstellung (' + cur + ')'),
+        ...r.modes.map((m) => h('option', { value: m.w + 'x' + m.h, selected: r.changed && m.w === r.current.w && m.h === r.current.h }, m.w + ' × ' + m.h)));
+      if (!r.changed) sel.value = 'restore';
+      sel.disabled = false;
+    }).catch((e) => { sel.replaceChildren(h('option', {}, 'nicht verfügbar')); handleError(e); });
+    sel.addEventListener('change', async () => {
+      const v = sel.value;
+      const json = v === 'restore' ? { restore: true } : { w: Number(v.split('x')[0]), h: Number(v.split('x')[1]) };
+      sel.disabled = true;
+      try {
+        await api('/api/remote/mode', { method: 'POST', json });
+        const m = await api('/api/me');
+        if (m.features && m.features.screens) screens = m.features.screens;
+        toast(v === 'restore' ? 'Auflösung aus den Windows-Einstellungen wiederhergestellt' : 'Auflösung ' + json.w + ' × ' + json.h + ' eingestellt – wird nach der Fernsteuerung zurückgesetzt');
+        closeMenus();
+        startStream();
+      } catch (e) { handleError(e); sel.disabled = false; }
+    });
+    return h('label', { title: 'Gilt bis zum Ende der letzten Fernsteuerung, dann stellt der Agent die Windows-Einstellung wieder her' }, 'Auflösung', sel);
+  }
+
   // Zwischenablage (nur mit Bedienrechten): Text zwischen diesem Gerät und dem Rechner austauschen
   const clipMenu = menuBtn('clipboard', 'Zwischenablage', () => [
     h('button', { class: 'mi', onclick: async () => {
@@ -109,20 +164,112 @@ export function remoteView(main, me, { monitor = false } = {}) {
     ta.focus();
     ta.select();
   }
-  const fullBtn = tbtn('full', 'Vollbild', () => {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else root.requestFullscreen().then(() => { if (admin && navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {}); }).catch(() => {});
-  });
+
+  // Whiteboard und Laserpointer (wie RA): für alle Zuschauer im Bild sichtbar
+  const penBtn = tbtn('pen', 'Whiteboard – auf dem Bildschirm zeichnen (W)', () => setTool(tool === 'pen' ? null : 'pen'));
+  const laserBtn = tbtn('laser', 'Laserpointer (P)', () => setTool(tool === 'laser' ? null : 'laser'));
+  const undoBtn = tbtn('undo', 'Letzten eigenen Strich entfernen (Strg+Z)', () => wsSend({ t: 'an', tool: 'undo' }));
+  const clearBtn = tbtn('eraser', 'Alle Zeichnungen löschen', () => wsSend({ t: 'an', tool: 'clear' }));
+  const drawExtras = h('span', { class: 'rgroup hidden' }, undoBtn, clearBtn);
+  function setTool(t) {
+    tool = admin ? t : null;
+    penBtn.classList.toggle('on', tool === 'pen');
+    laserBtn.classList.toggle('on', tool === 'laser');
+    penBtn.setAttribute('aria-pressed', String(tool === 'pen'));
+    laserBtn.setAttribute('aria-pressed', String(tool === 'laser'));
+    drawExtras.classList.toggle('hidden', tool !== 'pen');
+    stage.classList.toggle('drawing', !!tool);
+    if (tool) wsSend({ t: 'rel' }); // nichts bleibt gedrückt, solange gezeichnet wird
+    img.focus();
+  }
+
+  const fullBtn = tbtn('full', 'Vollbild (F11)', toggleFullscreen);
+  function toggleFullscreen() {
+    if (fullscreen()) document.exitFullscreen().catch(() => {});
+    else root.requestFullscreen({ navigationUI: 'hide' }).then(() => { if (admin && navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {}); }).catch(() => toast('Vollbild wurde vom Browser abgelehnt', true));
+  }
   const closeBtn = tbtn('close', 'Fernsteuerung beenden', () => { location.hash = '#/dashboard'; });
   if (!admin) { cadBtn.disabled = true; keysMenu.firstChild.disabled = true; }
 
+  // Teilnehmer mit ihrer Mauszeigerfarbe (nur wenn mehrere verbunden sind)
+  const peersEl = h('span', { class: 'peers hidden', 'aria-label': 'Verbundene Fernbediener' });
+  function showPeers(list) {
+    peersEl.classList.toggle('hidden', list.length < 2);
+    peersEl.replaceChildren(...list.map((p) => {
+      const sw = h('i', { class: 'sw' });
+      sw.style.background = /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : '#888';
+      return h('span', { class: 'peer' + (p.me ? ' me' : ''), title: p.me ? 'Sie – Ihr eigener Zeiger ist nicht markiert' : 'Mauszeiger von ' + p.name + ' in dieser Farbe' },
+        sw, p.me ? 'Sie' : p.name);
+    }));
+    const me1 = list.find((p) => p.me);
+    if (me1 && /^#[0-9a-f]{6}$/i.test(me1.color)) myColor = me1.color;
+  }
+  let myColor = '#1e90ff';
+
   const bar = h('div', { class: 'rbar' },
     h('span', { class: 'host' }, dot, host, admin ? null : h('span', { class: 'badge' }, monitor ? 'Überwachung – nur ansehen' : 'nur ansehen')),
+    peersEl,
     h('span', { class: 'grow' }),
-    lensBtn, lensLvl, fitBtn, h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor ? clipMenu : null, h('span', { class: 'sepv' }), optMenu, fullBtn, closeBtn);
-  const root = h('div', { class: 'remote' }, bar, secureBar, stage);
+    lensBtn, lensLvl, scaleMenu,
+    admin ? h('span', { class: 'sepv' }) : null, admin ? penBtn : null, admin ? laserBtn : null, admin ? drawExtras : null,
+    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor ? clipMenu : null,
+    h('span', { class: 'sepv' }), optMenu, fullBtn, closeBtn);
+  const hotzone = h('div', { class: 'hotzone', 'aria-hidden': 'true' }); // im Vollbild: Leiste erscheint am oberen Rand
+  const root = h('div', { class: 'remote' }, bar, secureBar, stage, hotzone);
   main.append(root);
   document.addEventListener('click', closeMenus);
+
+  // ---------------- Vollbild: Leiste ausblenden, oben einblenden (wie RA)
+  let hideTimer = 0;
+  const peek = (on) => {
+    clearTimeout(hideTimer);
+    root.classList.toggle('peek', on);
+    if (on) hideTimer = setTimeout(() => { if (!bar.matches(':hover') && !openMenu) root.classList.remove('peek'); }, 2500);
+  };
+  hotzone.addEventListener('pointerenter', () => peek(true));
+  bar.addEventListener('pointerleave', () => peek(true));
+  function onFullscreen() {
+    root.classList.toggle('fs', fullscreen());
+    root.classList.remove('peek');
+    fullBtn.title = fullscreen() ? 'Vollbild beenden' : 'Vollbild (F11)';
+    fullBtn.setAttribute('aria-pressed', String(fullscreen()));
+    closeMenus();
+    if (fullscreen()) peek(true);
+    requestAnimationFrame(layout);
+    img.focus();
+  }
+  document.addEventListener('fullscreenchange', onFullscreen);
+
+  // ---------------- Bildgröße: Einpassen, Strecken, 1:1
+  let natW = 0, natH = 0, lastReq = '';
+  function layout() {
+    const mode = cfg[scaleKey()];
+    scaleBtn.replaceChildren(icon(SCALE[mode][0]));
+    scaleBtn.title = 'Skalierung: ' + SCALE[mode][1];
+    stage.classList.toggle('native', mode === 'native');
+    const sw = stage.clientWidth, sh = stage.clientHeight;
+    const nw = screens.w || img.naturalWidth, nh = screens.h || img.naturalHeight;
+    if (!sw || !sh || !nw || !nh) return;
+    let w = nw, hh = nh;
+    if (mode === 'fit') { const s = Math.min(sw / nw, sh / nh); w = nw * s; hh = nh * s; }
+    else if (mode === 'stretch') { w = sw; hh = sh; }
+    frame.style.width = Math.round(w) + 'px';
+    frame.style.height = Math.round(hh) + 'px';
+    sizeInk();
+    // Nur so viele Bildpunkte übertragen, wie angezeigt werden (spart Bandbreite, bleibt scharf)
+    const want = streamSize(w, hh, nw, nh);
+    if (want !== lastReq && !layout.pending) {
+      layout.pending = setTimeout(() => { layout.pending = 0; if (streamSize(frame.clientWidth, frame.clientHeight, nw, nh) !== lastReq) startStream(); }, 400);
+    }
+  }
+  function streamSize(w, hh, nw, nh) {
+    const f = (QUALITY[cfg.quality] || QUALITY.hoch)[1] * Math.min(2, window.devicePixelRatio || 1);
+    const tw = Math.round(w * f), th = Math.round(hh * f);
+    if (tw >= nw * 0.95 || th >= nh * 0.95 || nw * nh > 3840 * 2160) return 'full';
+    return Math.max(64, tw) + 'x' + Math.max(64, th);
+  }
+  const ro = new ResizeObserver(() => layout());
+  ro.observe(stage);
 
   // ---------------- Verbinden-Dialog
   const steps = [h('li', {}, h('span', { class: 'ck' }, '✓'), 'Netzwerk verbinden'),
@@ -152,18 +299,34 @@ export function remoteView(main, me, { monitor = false } = {}) {
 
   // ---------------- Bild & Status
   function setStatus() {
-    const live = img.naturalWidth > 0;
+    const live = img.naturalWidth > 0 && !noDisplay;
     dot.className = 'dot ' + (live && (wsOk || !admin) ? 'ok' : 'warn');
-    dot.title = live ? (admin ? (wsOk ? 'Verbunden' : 'Eingabe getrennt – verbinde neu') : 'Verbunden (nur ansehen)') : 'Warte auf Bild';
+    dot.title = noDisplay ? 'Keine aktive Anzeige' : live ? (admin ? (wsOk ? 'Verbunden' : 'Eingabe getrennt – verbinde neu') : 'Verbunden (nur ansehen)') : 'Warte auf Bild';
     secureBar.classList.toggle('hidden', !secure);
+    nodisp.classList.toggle('hidden', !noDisplay);
+    frame.classList.toggle('hidden', noDisplay);
+    if (img.naturalWidth !== natW || img.naturalHeight !== natH) { natW = img.naturalWidth; natH = img.naturalHeight; layout(); }
   }
   const statTimer = setInterval(setStatus, 800);
   function startStream() {
     const q = QUALITY[cfg.quality] || QUALITY.hoch;
-    img.src = '/api/remote/stream?fps=' + cfg.fps + '&scale=' + q[0] + '&q=' + q[1] + '&r=' + Math.random();
+    const nw = screens.w || img.naturalWidth, nh = screens.h || img.naturalHeight;
+    lastReq = nw && frame.clientWidth ? streamSize(frame.clientWidth, frame.clientHeight, nw, nh) : 'full';
+    const size = lastReq === 'full' ? '&scale=100' : '&width=' + lastReq.split('x')[0] + '&height=' + lastReq.split('x')[1];
+    img.src = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + '&r=' + Math.random();
   }
-  img.addEventListener('load', () => done(2));
-  img.addEventListener('error', () => { if (alive) setTimeout(() => alive && startStream(), 2000); });
+  img.addEventListener('load', () => { done(2); if (noDisplay) { noDisplay = false; setStatus(); } });
+  // Stream weg: Anzeige fehlt (503) oder Netz unterbrochen – nachfragen und in Ruhe neu verbinden
+  img.addEventListener('error', async () => {
+    if (!alive) return;
+    try {
+      const m = await api('/api/me');
+      noDisplay = !!(m.features && m.features.displayAvailable === false);
+      if (m.features && m.features.screens) screens = m.features.screens;
+    } catch (_) { /* Anmeldung abgelaufen: app.js zeigt die Anmeldung */ }
+    setStatus();
+    setTimeout(() => alive && startStream(), noDisplay ? 5000 : 2000);
+  });
 
   function wsSend(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
   function special(keys) { wsSend({ t: 'sk', s: keys }); img.focus(); }
@@ -172,7 +335,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
     ws.onopen = () => { wsOk = true; done(1); };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
-      if (m.t === 'hi' && m.screens) screens = m.screens;
+      if (m.t === 'hi' && m.screens) { screens = m.screens; layout(); }
+      if (m.t === 'peers' && Array.isArray(m.list)) showPeers(m.list);
       if (m.t === 'secure') { if (m.on && !secure) wsSend({ t: 'rel' }); secure = !!m.on; setStatus(); }
       if (m.t === 'err') toast(m.s, true);
     };
@@ -187,6 +351,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
   function setLens(n) {
     cfg.lens = n; saveCfg(cfg);
     lensBtn.classList.toggle('on', !!n);
+    lensBtn.setAttribute('aria-pressed', String(!!n));
     lensLvl.classList.toggle('hidden', !n);
     if (n) lensLvl.value = String(n);
     stage.classList.toggle('lens-on', !!n);
@@ -197,14 +362,14 @@ export function remoteView(main, me, { monitor = false } = {}) {
     if (!cfg.lens || !lensPos || !img.naturalWidth) { lens.classList.add('hidden'); return; }
     const r = img.getBoundingClientRect();
     const size = 240, z = cfg.lens;
-    // Bildpunkt unter dem Mauszeiger (in Pixeln des Originalbildes)
+    // Bildpunkt unter dem Mauszeiger (in Pixeln des übertragenen Bildes)
     const sx = (lensPos.x - r.left) * img.naturalWidth / r.width;
     const sy = (lensPos.y - r.top) * img.naturalHeight / r.height;
-    const src = size / z * (img.naturalWidth / r.width); // Ausschnittsgröße im Originalbild
+    const srcW = size / z * (img.naturalWidth / r.width), srcH = size / z * (img.naturalHeight / r.height);
     lctx.imageSmoothingEnabled = z < 3;
     lctx.fillStyle = '#000';
     lctx.fillRect(0, 0, size, size);
-    lctx.drawImage(img, sx - src / 2, sy - src / 2, src, src, 0, 0, size, size);
+    lctx.drawImage(img, sx - srcW / 2, sy - srcH / 2, srcW, srcH, 0, 0, size, size);
     lctx.strokeStyle = 'rgba(0,160,245,.9)'; // Fadenkreuz in der Mitte
     lctx.lineWidth = 1;
     lctx.beginPath(); lctx.moveTo(size / 2 - 8, size / 2); lctx.lineTo(size / 2 + 8, size / 2);
@@ -214,18 +379,55 @@ export function remoteView(main, me, { monitor = false } = {}) {
     lens.classList.remove('hidden');
     if (cfg.lens) lensRaf = requestAnimationFrame(drawLens); // weiterzeichnen, solange sich das Bild ändert
   }
-  img.addEventListener('pointermove', (e) => { lensPos = { x: e.clientX, y: e.clientY }; if (cfg.lens && !lensRaf) lensRaf = requestAnimationFrame(drawLens); });
-  img.addEventListener('pointerleave', () => { lensPos = null; lens.classList.add('hidden'); });
+  frame.addEventListener('pointermove', (e) => { lensPos = { x: e.clientX, y: e.clientY }; if (cfg.lens && !lensRaf) lensRaf = requestAnimationFrame(drawLens); });
+  frame.addEventListener('pointerleave', () => { lensPos = null; lens.classList.add('hidden'); });
   window.addEventListener('keydown', onKeyShortcut);
-  function onKeyShortcut(e) { // L schaltet die Lupe nur, wenn die Eingabe nicht an den entfernten Rechner geht
-    if (e.key === 'l' && document.activeElement !== img && !(e.target instanceof HTMLInputElement)) setLens(cfg.lens ? 0 : 2);
+  function onKeyShortcut(e) { // Kürzel nur, wenn die Tastatur nicht an den entfernten Rechner geht
+    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
+    if (e.key === 'Escape' && tool) { setTool(null); return; }
+    if (tool === 'pen' && (e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); wsSend({ t: 'an', tool: 'undo' }); return; }
+    if (e.key === 'F11') { e.preventDefault(); toggleFullscreen(); return; }
+    if (document.activeElement === img && !tool || typing || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === 'l') setLens(cfg.lens ? 0 : 2);
+    else if (e.key === 'w' && admin) setTool(tool === 'pen' ? null : 'pen');
+    else if (e.key === 'p' && admin) setTool(tool === 'laser' ? null : 'laser');
   }
   setLens(cfg.lens);
 
-  // ---------------- Eingabe (nur Admin)
+  // ---------------- Whiteboard / Laser: Koordinaten 0…10000 bezogen auf das ganze Bild
+  const ictx = ink.getContext('2d');
+  function sizeInk() {
+    const dpr = window.devicePixelRatio || 1;
+    ink.width = Math.round(frame.clientWidth * dpr);
+    ink.height = Math.round(frame.clientHeight * dpr);
+  }
+  const norm = (e) => {
+    const r = frame.getBoundingClientRect();
+    return [Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * N), Math.round(Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) * N)];
+  };
+  let stroke = null, lastLaser = 0, inkClear = 0;
+  function sendStroke(final) {
+    if (!stroke || stroke.length < 2) return;
+    wsSend({ t: 'an', tool: 'pen', pts: stroke });
+    stroke = final ? null : [stroke[stroke.length - 1]]; // nächster Abschnitt schließt nahtlos an
+    clearTimeout(inkClear);
+    inkClear = setTimeout(() => { if (!stroke) ictx.clearRect(0, 0, ink.width, ink.height); }, 700); // dann zeigt der Agent den Strich im Bild
+  }
+  function inkTo(p) {
+    const prev = stroke[stroke.length - 1];
+    ictx.strokeStyle = myColor;
+    ictx.lineWidth = 3 * (window.devicePixelRatio || 1);
+    ictx.lineCap = 'round';
+    ictx.beginPath();
+    ictx.moveTo(prev[0] / N * ink.width, prev[1] / N * ink.height);
+    ictx.lineTo(p[0] / N * ink.width, p[1] / N * ink.height);
+    ictx.stroke();
+  }
+
+  // ---------------- Eingabe (Fernsteuerung) oder Zeichnen
   const active = () => admin && wsOk && !secure;
   function pos(e) {
-    const r = img.getBoundingClientRect();
+    const r = frame.getBoundingClientRect();
     if (!r.width || !screens.w) return null;
     const x = Math.floor((e.clientX - r.left) * screens.w / r.width);
     const y = Math.floor((e.clientY - r.top) * screens.h / r.height);
@@ -233,44 +435,78 @@ export function remoteView(main, me, { monitor = false } = {}) {
   }
   let pending = null, raf = 0;
   const flush = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; } if (pending) { wsSend(pending); pending = null; } };
-  img.addEventListener('pointermove', (e) => { if (!active()) return; pending = pos(e); if (!raf) raf = requestAnimationFrame(() => { raf = 0; flush(); }); });
-  img.addEventListener('pointerdown', (e) => {
-    closeMenus();
+  frame.addEventListener('pointermove', (e) => {
+    if (!admin || !wsOk) return;
+    if (tool === 'laser') {
+      const now = performance.now();
+      if (now - lastLaser > 40) { lastLaser = now; const [x, y] = norm(e); wsSend({ t: 'an', tool: 'laser', x, y }); }
+      return;
+    }
+    if (tool === 'pen') {
+      if (!stroke) return;
+      const p = norm(e), prev = stroke[stroke.length - 1];
+      if (Math.abs(p[0] - prev[0]) + Math.abs(p[1] - prev[1]) < 8) return;
+      inkTo(p);
+      stroke.push(p);
+      if (stroke.length >= 120) sendStroke(false);
+      return;
+    }
     if (!active()) return;
+    pending = pos(e);
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; flush(); });
+  });
+  frame.addEventListener('pointerdown', (e) => {
+    closeMenus();
+    if (tool === 'pen' && admin && e.button === 0) {
+      e.preventDefault(); img.focus();
+      try { frame.setPointerCapture(e.pointerId); } catch (_) { /* egal */ }
+      clearTimeout(inkClear);
+      stroke = [norm(e)];
+      return;
+    }
+    if (tool || !active()) return;
     e.preventDefault(); img.focus();
-    try { img.setPointerCapture(e.pointerId); } catch (_) { /* egal */ }
+    try { frame.setPointerCapture(e.pointerId); } catch (_) { /* egal */ }
     pending = pos(e); flush();
     if (e.button <= 2) wsSend({ t: 'd', b: e.button });
   });
-  img.addEventListener('pointerup', (e) => {
-    if (!active()) return;
+  const strokeEnd = () => { if (stroke) { if (stroke.length === 1) stroke.push([stroke[0][0] + 1, stroke[0][1]]); sendStroke(true); } };
+  frame.addEventListener('pointerup', (e) => {
+    if (tool === 'pen') { strokeEnd(); return; }
+    if (tool || !active()) return;
     e.preventDefault(); pending = pos(e); flush();
     if (e.button <= 2) wsSend({ t: 'u', b: e.button });
   });
-  img.addEventListener('contextmenu', (e) => e.preventDefault());
+  frame.addEventListener('pointercancel', strokeEnd);
+  frame.addEventListener('contextmenu', (e) => e.preventDefault());
   img.addEventListener('dragstart', (e) => e.preventDefault());
   let accX = 0, accY = 0;
-  img.addEventListener('wheel', (e) => {
-    if (!active()) return;
+  frame.addEventListener('wheel', (e) => {
+    if (tool || !active()) return;
     e.preventDefault();
     const mul = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
     accY += e.deltaY * mul; accX += e.deltaX * mul;
     const sy = Math.trunc(accY / 100), sx = Math.trunc(accX / 100);
     if (sy || sx) { accY -= sy * 100; accX -= sx * 100; wsSend({ t: 'w', dy: -sy * 120, dx: sx * 120 }); }
   }, { passive: false });
-  img.addEventListener('keydown', (e) => { if (!active() || !e.code) return; e.preventDefault(); wsSend({ t: 'kd', c: e.code }); });
-  img.addEventListener('keyup', (e) => { if (!active() || !e.code) return; e.preventDefault(); wsSend({ t: 'ku', c: e.code }); });
+  img.addEventListener('keydown', (e) => { if (tool || !active() || !e.code || e.code === 'F11') return; e.preventDefault(); wsSend({ t: 'kd', c: e.code }); });
+  img.addEventListener('keyup', (e) => { if (tool || !active() || !e.code || e.code === 'F11') return; e.preventDefault(); wsSend({ t: 'ku', c: e.code }); });
   img.addEventListener('blur', () => wsSend({ t: 'rel' }));
 
+  layout();
   startStream();
   connectWs();
   setStatus();
   return () => {
     alive = false;
+    ro.disconnect();
     clearInterval(statTimer);
+    clearTimeout(hideTimer);
+    clearTimeout(layout.pending);
     cancelAnimationFrame(lensRaf);
     lens.remove();
     document.removeEventListener('click', closeMenus);
+    document.removeEventListener('fullscreenchange', onFullscreen);
     window.removeEventListener('keydown', onKeyShortcut);
     wsSend({ t: 'rel' });
     if (ws) ws.close();
