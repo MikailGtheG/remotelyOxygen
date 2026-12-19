@@ -175,7 +175,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, sess *auth
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	feat := map[string]any{"remote": s.remote != nil}
+	feat := map[string]any{"remote": s.remote.Available()}
 	if sess.Guest {
 		feat["guest"] = true
 		feat["control"] = sess.GuestControl
@@ -187,6 +187,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 	}
 	if s.remote != nil {
 		feat["screens"] = s.remote.Info()
+		feat["displayAvailable"] = s.remote.Available()
 	}
 	writeJSON(w, map[string]any{"name": sess.Name, "source": sess.Source, "role": sess.Role, "csrf": sess.CSRF,
 		"version": s.o.Version, "features": feat})
@@ -225,6 +226,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
+	if !s.remote.Available() {
+		http.Error(w, "Keine aktive Windows-Anzeige", http.StatusServiceUnavailable)
+		return
+	}
 	defer s.trackRemote(sess.Name)()
 	s.notifyRemote(sess)
 	ctx, cancel := context.WithCancel(r.Context())
@@ -254,7 +259,7 @@ func (s *Server) notifyRemote(sess *auth.Session) {
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	if s.remote == nil {
+	if !s.remote.Available() {
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
