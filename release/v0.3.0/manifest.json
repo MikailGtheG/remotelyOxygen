@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.3.0",
+  "channel": "stable",
+  "published": "2026-12-19T12:45:55Z",
+  "rollout": 100,
+  "notes": "remotelyOxygen 0.3.0 – Fernsteuerung wie RemotelyAnywhere, Hintergrundbetrieb, Installer ohne Rückfragen\n\nFernsteuerung\n- Echtes Vollbild: nur der entfernte Bildschirm, die Leiste erscheint am oberen Rand (F11 oder Knopf).\n- Skalierung Einpassen, Strecken und Originalgröße 1:1, getrennt für Fenster und Vollbild gespeichert; im Vollbild wird standardmäßig gestreckt.\n- Bildschirmauflösung des Rechners ändern (Optionen → Auflösung); nach der letzten Fernsteuerung stellt der Agent die Windows-Einstellung wieder her.\n- Whiteboard (W) und Laserpointer (P) für alle Zuschauer sichtbar, Rückgängig mit Strg+Z, Esc beendet das Werkzeug.\n- Mehrere Fernbediener gleichzeitig: Mauszeiger der anderen erscheinen farbig im Bild, der eigene bleibt unmarkiert; die Leiste zeigt alle Teilnehmer mit Farbe.\n- Ohne aktive Anzeige erscheint ein Hinweis, die Verbindung kommt selbst zurück.\n- Übertragen werden nur so viele Bildpunkte wie angezeigt (weniger Bandbreite).\n\nWindows\n- Agent läuft im Hintergrund ohne Konsolenfenster; Symbol im Infobereich mit Status, Neustart und Beenden.\n- Hinweis vor Ort unten rechts, solange jemand fernsteuert oder zusieht (mit Kontonamen).\n- Installer: Port 16500, keine IP-Abfrage, alle Quelladressen zugelassen, Windows-Firewall für private und Domänennetze standardmäßig geöffnet.\n- Dateitransfer: Laufwerke wie C: werden richtig erkannt; auf der lokalen Seite lassen sich Desktop, Dokumente, Downloads, Bilder, Videos und Musik mit einem Klick freigeben.\n- agent.log wird ab 10 MB rotiert.\n\nHinweise\n- Browser geben ganze Laufwerke (C:\\) und Systemordner nie für Webseiten frei. Dateien von dort aus dem Explorer auf die Remote-Seite ziehen.\n- Ohne angeschlossenen Monitor erzeugt Windows kein Bild; dafür einen HDMI-/DisplayPort-Dummy oder einen virtuellen Bildschirmtreiber verwenden.\n- Bestehende Installationen: Setup erneut ausführen und „Port und Protokolle neu festlegen“ wählen, um auf Port 16500 und alle Quelladressen umzustellen.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "3ca8371ef6d72cb8213be28a827ca960f79649908f8c548110270d085b36d566",
+      "size": 9269396
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "80797dedbf547bf818abdb7932bbdb27b14949775c7afa51e7b34bd2e93058b4",
+      "size": 8781972
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "4cca5955c15c55283a4bbd0a5b54e7f2a7f7bff6f1321bb1096498d057394b62",
+      "size": 9743872
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "26c55c57b3282d81019de455b3c65bdf9cc6485ecfee0777c0db208c888176a6",
+      "size": 9070592
+    }
+  }
+}
