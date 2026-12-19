@@ -146,3 +146,11 @@ func (f *FakeDesktop) Snapshot() []string {
 
 // SetSecure simuliert Sperrbildschirm/UAC (Tests).
 func (f *FakeDesktop) SetSecure(on bool) { f.secure.Store(on) }
+
+func (f *FakeDesktop) Displays() []image.Rectangle {
+	out := []image.Rectangle{image.Rect(0, 0, f.PW, f.PH)}
+	if f.W > f.PW {
+		out = append(out, image.Rect(f.PW, 0, f.W, f.H))
+	}
+	return out
+}
