@@ -1,5 +1,8 @@
 // Eigene, schlichte Linien-Icons (24×24) im Stil von Windows 11. Keine fremden Icon-Sätze.
 const P = {
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01',
+  video: 'M4 6h11v12H4zM15 10l5-3v10l-5-3',
+  music: 'M9 17V5l10-2v12M9 17a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M19 15a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0',
   pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
   laser: 'M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1',
   undo: 'M9 8H4V3M4 8a8 8 0 1 1 2.3 7.7',

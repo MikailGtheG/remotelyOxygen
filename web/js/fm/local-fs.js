@@ -43,11 +43,14 @@ export class LocalFS {
     if (!this.roots) this.roots = (await kvGet('localRoots')) || [];
     return this.roots;
   }
-  async addRoot() {
-    const handle = await window.showDirectoryPicker({ id: 'oxygen', mode: 'readwrite' });
+  // start: desktop, documents, downloads, pictures, music, videos – der Auswahldialog öffnet dort
+  async addRoot(start) {
+    const opts = { id: 'oxygen-' + (start || 'ordner'), mode: 'readwrite' };
+    if (start) opts.startIn = start;
+    const handle = await window.showDirectoryPicker(opts);
     await this.loadRoots();
     for (const r of this.roots) if (await r.handle.isSameEntry(handle)) return r.id;
-    const r = { id: 'r' + Date.now().toString(36), name: handle.name, handle };
+    const r = { id: 'r' + Date.now().toString(36), name: handle.name, handle, start: start || '' };
     this.roots.push(r);
     await kvSet('localRoots', this.roots);
     return r.id;
@@ -80,7 +83,11 @@ export class LocalFS {
     if (!path) {
       await this.loadRoots();
       const entries = this.roots.map((r) => ({ name: r.name, path: r.id, dir: true, kind: 'localroot', size: 0, mtime: 0 }));
-      entries.push({ name: 'Ordner freigeben …', path: '', dir: false, kind: 'add', size: 0, mtime: 0 });
+      // Schnellzugriff wie die Laufwerksliste in RA: übliche Orte mit einem Klick freigeben
+      for (const [start, name] of [['desktop', 'Desktop'], ['documents', 'Dokumente'], ['downloads', 'Downloads'], ['pictures', 'Bilder'], ['videos', 'Videos'], ['music', 'Musik']]) {
+        if (!this.roots.some((r) => r.start === start)) entries.push({ name: name + ' …', path: '', dir: false, kind: 'add', start, size: 0, mtime: 0 });
+      }
+      entries.push({ name: 'Anderen Ordner oder Laufwerk …', path: '', dir: false, kind: 'add', size: 0, mtime: 0 });
       return { path: '', parent: '', entries, total: 0, free: 0 };
     }
     const dh = await this.dirHandle(path);

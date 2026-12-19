@@ -9,7 +9,7 @@ import { Transfer, planCopy, planSync, confirmDialog } from './fm/transfer.js';
 
 const OPT_KEY = 'oxygen.fm';
 const DRIVE_KIND = { fixed: 'Lokales Laufwerk', removable: 'Wechseldatenträger', remote: 'Netzlaufwerk', cdrom: 'CD/DVD-Laufwerk', ramdisk: 'RAM-Laufwerk' };
-const PLACE_ICON = { desktop: 'desktop', documents: 'docs', downloads: 'download', home: 'home' };
+const PLACE_ICON = { desktop: 'desktop', documents: 'docs', downloads: 'download', home: 'home', pictures: 'image', videos: 'video', music: 'music' };
 const EDIT_LIMIT = 2 << 20;
 
 function loadOpts() {
@@ -178,6 +178,7 @@ class Pane {
     else if (this.path) rows.push({ parentRow: true, name: '..', path: this.parent });
     rows.push(...es);
     if (this.isDriveList() && this.fs.places && this.fs.places.length) rows.push({ sep: 'Orte' }, ...this.fs.places);
+    if (pseudo.length && this.fs.kind === 'local' && !this.path && !this.search) rows.push({ sep: 'Ordner freigeben' });
     rows.push(...pseudo);
     this.rows = rows;
   }
@@ -186,6 +187,7 @@ class Pane {
     if (e.sep) return [h('td', { class: 'pn-sep', colspan: '4' }, e.sep)];
     let ico = 'file', name = e.name, sub = null, type = '', size = '', date = '';
     if (e.parentRow) { ico = 'up'; type = 'übergeordnet'; }
+    else if (e.kind === 'add' && e.start) { ico = PLACE_ICON[e.start] || 'folderPlus'; type = 'freigeben'; }
     else if (e.kind === 'add' || e.kind === 'adddir') { ico = 'folderPlus'; }
     else if (e.kind === 'addfiles') { ico = 'filePlus'; }
     else if (e.kind && DRIVE_KIND[e.kind] && this.isDriveList()) {
@@ -228,8 +230,8 @@ class Pane {
       const show = !this.path && !this.search;
       this.hint.classList.toggle('hidden', !show);
       if (show && !this.hint.childNodes.length) {
-        this.hint.append(icon('info'), h('span', {}, 'Mit „Ordner freigeben …“ öffnen Sie einen Ordner dieses Computers, z. B. Desktop oder Downloads. ',
-          'Der Browser fragt dabei einmal nach Erlaubnis; freigegebene Ordner stehen danach hier und im Pfad-Menü.'));
+        this.hint.append(icon('info'), h('span', {}, 'Ein Klick auf einen Ort gibt ihn frei; der Browser fragt einmal nach Erlaubnis, danach steht der Ordner hier wie ein Laufwerk. ',
+          'Ganze Laufwerke wie C:\\ und Systemordner (Windows, Programme) gibt kein Browser frei. Dateien von dort ziehen Sie einfach aus dem Explorer auf die Remote-Seite.'));
       }
     }
     this.status();
@@ -323,7 +325,7 @@ class Pane {
     if (!e || e.sep) return;
     try {
       if (e.parentRow) return void await (this.search ? this.go(this.search.base) : this.go(e.path));
-      if (e.kind === 'add') { const id = await this.fs.addRoot(); return void await this.go(id); }
+      if (e.kind === 'add') { const id = await this.fs.addRoot(e.start); return void await this.go(id); }
       if (e.kind === 'addfiles' || e.kind === 'adddir') return this.fm.pickStage(e.kind === 'adddir');
       if (e.dir) return void await this.go(e.path);
       if (this.search) return void await this.go(this.fs.parentOf(e.path), { select: e.path });

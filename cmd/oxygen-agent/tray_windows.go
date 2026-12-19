@@ -55,8 +55,15 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 	call := u.NewProc
 	notify := syscall.NewLazyDLL("shell32.dll").NewProc("Shell_NotifyIconW")
 	// Das Statusfenster ist bei Fernzugriff auch ohne geöffnete Menüleiste sichtbar.
+	// Wie bei RA unten rechts über dem Infobereich: Arbeitsbereich ohne Taskleiste abfragen
+	const bw, bh, margin = 400, 48, 12
+	var work struct{ left, top, right, bottom int32 }
+	x, y := int32(12), int32(12)
+	if ok, _, _ := call("SystemParametersInfoW").Call(0x30, 0, uintptr(unsafe.Pointer(&work)), 0); ok != 0 { // SPI_GETWORKAREA
+		x, y = work.right-bw-margin, work.bottom-bh-margin
+	}
 	hwnd, _, err := call("CreateWindowExW").Call(0x08000088, uintptr(unsafe.Pointer(wide("STATIC"))),
-		uintptr(unsafe.Pointer(wide("remotelyOxygen"))), 0x80800201, 12, 12, 400, 48, 0, 0, 0, 0)
+		uintptr(unsafe.Pointer(wide("remotelyOxygen"))), 0x80800201, uintptr(x), uintptr(y), bw, bh, 0, 0, 0, 0)
 	if hwnd == 0 {
 		log.Fatalf("Statusfenster: %v", err)
 	}
