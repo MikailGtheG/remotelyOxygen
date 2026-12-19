@@ -173,9 +173,8 @@ func DefaultDir() string {
 
 func defaults() *Config {
 	return &Config{
-		Listen:      ":2000",
-		Access:      []AccessRule{{SID: "S-1-5-32-544", Role: RoleAdmin}}, // VORDEFINIERT\Administratoren
-		UploadMaxMB: 4096,
+		Listen: ":2000",
+		Access: []AccessRule{{SID: "S-1-5-32-544", Role: RoleAdmin}}, // VORDEFINIERT\Administratoren
 	}
 }
 

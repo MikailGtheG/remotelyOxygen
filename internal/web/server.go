@@ -91,7 +91,7 @@ func New(o Options) *Server {
 		s.o.Admin = o.Admin
 	}
 	s.admin = admin.NewHandler(o.Admin, s.auditReq)
-	s.files = &files.Handler{MaxUpload: int64(max(o.Cfg.UploadMaxMB, 1)) << 20, Audit: s.auditReq}
+	s.files = &files.Handler{MaxUpload: int64(o.Cfg.UploadMaxMB) << 20, Audit: s.auditReq}
 	s.sampler = sys.StartSampler(2*time.Second, 120)
 	s.pf = portfwd.New()
 	s.pf.Audit = func(a string, d map[string]string) { s.o.Audit.Write(a, "", "", d) }
@@ -128,7 +128,7 @@ func (s *Server) applyConfig() {
 	} else {
 		s.lim.SetLimits(loginFailMax, loginFailWin)
 	}
-	s.files.SetMaxUpload(int64(max(upMB, 1)) << 20)
+	s.files.SetMaxUpload(int64(upMB) << 20)
 	if s.o.Updater != nil {
 		s.o.Updater.Apply(us)
 	}

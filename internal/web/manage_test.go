@@ -201,3 +201,38 @@ func (r *respRec) Write(b []byte) (int, error) { return len(b), nil }
 func (r *respRec) WriteHeader(c int)           { r.code = c }
 
 func mustURL(s string) *url.URL { u, _ := url.Parse(s); return u }
+
+func TestUnlimitedUploadSettings(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.client()
+	c.login(t, "admin", "richtig-123")
+	var v settingsView
+	if c.json("GET", "/api/settings", "", &v) != 200 || v.UploadMaxMB != 0 {
+		t.Fatalf("Standardwert: %+v", v)
+	}
+	target := "/api/files/upload?dir=" + url.QueryEscape(t.TempDir()) + "&name=test.bin&overwrite=1"
+	body := strings.Repeat("x", (1<<20)+1)
+	check := func(want int) {
+		t.Helper()
+		if got := c.req("POST", target, body, "", true).StatusCode; got != want {
+			t.Fatalf("Upload bei %d MiB: HTTP %d statt %d", v.UploadMaxMB, got, want)
+		}
+	}
+	check(200)
+	for _, limit := range []int{1, 0, 4096, 0} {
+		v.UploadMaxMB = limit
+		data, err := json.Marshal(v)
+		if err != nil || c.json("POST", "/api/settings", string(data), nil) != 200 {
+			t.Fatal("Einstellungen nicht gespeichert", err)
+		}
+		v = settingsView{UploadMaxMB: -1}
+		if c.json("GET", "/api/settings", "", &v) != 200 || v.UploadMaxMB != limit {
+			t.Fatalf("Uploadgrenze: %d statt %d", v.UploadMaxMB, limit)
+		}
+		if limit == 1 {
+			check(413)
+		} else {
+			check(200)
+		}
+	}
+}

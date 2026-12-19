@@ -33,8 +33,17 @@ function Stop-Agent {
 # Datenordner vor dem ersten Schreiben absichern: Schlüssel und Konfiguration sind nie für alle lesbar.
 function Protect-Data {
     New-Item -ItemType Directory -Force -Path $Data | Out-Null
-    & icacls $Data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${User}:(OI)(CI)M" /T /C /Q | Out-Null
+    $root = Get-Item -LiteralPath $Data -Force
+    if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Datenordner ist eine Verknüpfung' }
+    # Nur am Ordner vererbbare Regeln setzen. Dateien brauchen effektive Rechte
+    # und dürfen nach einer Reparatur keine alten expliziten Freigaben behalten.
+    $sid = ([System.Security.Principal.NTAccount]::new($User)).Translate([System.Security.Principal.SecurityIdentifier])
+    & icacls $Data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*$($sid.Value):(OI)(CI)M" /Q
     if ($LASTEXITCODE) { throw "Rechte für $Data konnten nicht gesetzt werden" }
+    if (Get-ChildItem -LiteralPath $Data -Force | Select-Object -First 1) {
+        & icacls (Join-Path $Data '*') /reset /T /L /Q | Out-Null
+        if ($LASTEXITCODE) { throw "Vererbung für $Data konnte nicht gesetzt werden" }
+    }
 }
 
 switch ($Action) {

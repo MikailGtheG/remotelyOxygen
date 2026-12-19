@@ -18,10 +18,11 @@ type options struct {
 	dir, network, info string
 	port, upload, days int
 	keep, check        bool
+	unlimited          bool
 }
 
 func (o options) listen() (string, []string, error) {
-	if o.port < 1 || o.port > 65535 || o.upload < 1 || o.upload > 1048576 || o.days < 0 || o.days > 3650 {
+	if o.port < 1 || o.port > 65535 || o.upload < 0 || o.upload > 1048576 || o.days < 0 || o.days > 3650 {
 		return "", nil, errors.New("Port, Dateigrenze oder Aufbewahrung ungültig")
 	}
 	host := "127.0.0.1"
@@ -67,7 +68,7 @@ func configure(o options) error {
 		defer ln.Close()
 	}
 	if o.check {
-		return nil
+		return writeInfo(o.info, addr, "")
 	}
 	if cfg == nil {
 		cfg, err = config.Load(o.dir)
@@ -82,6 +83,14 @@ func configure(o options) error {
 	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
 		return err
 	}
+	if o.keep && o.unlimited {
+		if err := cfg.Change(func(n *config.Config) error {
+			n.UploadMaxMB = 0
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
 	if !o.keep {
 		err = cfg.Change(func(n *config.Config) error {
 			n.Listen, n.Allow = addr, allow
@@ -93,12 +102,16 @@ func configure(o options) error {
 			return err
 		}
 	}
-	if o.info != "" {
+	return writeInfo(o.info, addr, fingerprint)
+}
+
+func writeInfo(path, addr, fingerprint string) error {
+	if path != "" {
 		_, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(o.info, []byte(fmt.Sprintf("[Setup]\r\nPort=%s\r\nFingerprint=%s\r\n", port, fingerprint)), 0o600)
+		return os.WriteFile(path, []byte(fmt.Sprintf("[Setup]\r\nPort=%s\r\nFingerprint=%s\r\n", port, fingerprint)), 0o600)
 	}
 	return nil
 }
@@ -119,17 +132,26 @@ func ownPort(dir, addr string) bool {
 
 func main() {
 	var o options
+	probe := flag.Bool("probe", false, "Lokale Weboberfläche prüfen")
 	flag.StringVar(&o.dir, "data", "", "Datenverzeichnis")
 	flag.StringVar(&o.network, "network", "", "Freigegebene IP-Adresse oder CIDR")
 	flag.StringVar(&o.info, "info", "", "Ergebnis für das Setup")
 	flag.IntVar(&o.port, "port", 2000, "HTTPS-Port")
-	flag.IntVar(&o.upload, "upload", 4096, "Uploadlimit in MiB")
+	flag.IntVar(&o.upload, "upload", 0, "Uploadlimit in MiB (0 = unbegrenzt)")
 	flag.IntVar(&o.days, "days", 90, "Protokollaufbewahrung in Tagen")
+	flag.BoolVar(&o.unlimited, "unlimited", false, "Nur das bisherige Uploadlimit aufheben")
 	flag.BoolVar(&o.keep, "keep", false, "Bestehende Einstellungen übernehmen")
 	flag.BoolVar(&o.check, "check", false, "Nur prüfen")
 	flag.Parse()
 	if o.dir == "" {
 		os.Exit(2)
+	}
+	if *probe {
+		if err := checkConsole(o.dir, o.port); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if err := configure(o); err != nil {
 		fmt.Fprintln(os.Stderr, err)
