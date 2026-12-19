@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/config"
 )
@@ -147,7 +148,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *probe {
-		if err := checkConsole(o.dir, o.port); err != nil {
+		if err := checkConsole(o.dir, o.port, 20*time.Second); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

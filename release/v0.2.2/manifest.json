@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.2.2",
+  "channel": "stable",
+  "published": "2026-12-19T10:57:37Z",
+  "rollout": 100,
+  "notes": "remotelyOxygen 0.2.2 – Uploads unbegrenzt, Installer-Korrekturen\n\nNeu und geändert\n- Dateiuploads sind standardmäßig unbegrenzt und werden direkt gestreamt, auch über 4 GiB. Eine Grenze lässt sich weiterhin unter Einstellungen → Erweiterte Optionen setzen (leer oder 0 = unbegrenzt).\n- Installer: Option „Nur das Uploadlimit aufheben“ für bestehende Installationen; das Feld für die Uploadgröße entfällt.\n- Wer von 0.2.1 aktualisiert, behält eine dort gespeicherte Grenze (früher Standard 4096 MiB), bis sie im Installer oder in den Einstellungen aufgehoben wird.\n\nKorrekturen\n- Installer: Startmenü- und Desktop-Verknüpfungen zeigten immer auf Port 2000, auch bei anderem gewähltem Port.\n- Installer prüft nach dem Start, ob der Agent lokal mit genau dem konfigurierten Zertifikat antwortet (Byte-Vergleich, funktioniert auch mit eigenem Zertifikat ohne 127.0.0.1 als Namen und bei IP-Filter ohne Loopback). Bei einem Fehler endet das Setup mit Code 10 und nennt die Ursache.\n- Datenordner: Rechte werden nur am Ordner gesetzt und an alle Dateien vererbt; alte explizite Freigaben verschwinden bei einer Reparatur. Ein Datenordner, der eine Verknüpfung ist, wird abgelehnt.\n- Oberfläche: Formular-Fußleisten bündig mit der Eingabespalte, kein „null“ mehr unter Updates und Zertifikat, lesbare Speicherwerte, leere Hardware-Karte zeigt einen Hinweis.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "9bb3c26601ccc74c841dd256466c1076f460d69fde6769b6d8181d28ebb0f0df",
+      "size": 9138324
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "21aef3ea8ec3927419f4669a0181a4304e4007b0096419f589a88ce2ff0cd25c",
+      "size": 8650900
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "93293559bb96c9f042af58bf8d9424fc2868705c4333fcb9b4b3ff4ac353e38c",
+      "size": 9589248
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "d244e573860a27d3e7a3ecc9d1cf2790fd6ce06272c7327c448cb41663a901d6",
+      "size": 8926208
+    }
+  }
+}
