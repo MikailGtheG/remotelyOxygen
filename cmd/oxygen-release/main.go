@@ -107,9 +107,14 @@ func loadKey(file string) (ed25519.PrivateKey, error) {
 }
 
 // Dateinamen → Plattform: oxygen-agent-windows-amd64.exe → windows-amd64
+// platformOf: nur Programme des Agenten (oxygen-agent-<os>-<arch>[.exe]) gehören ins Update-Manifest,
+// nicht der Helfer oder andere Beigaben.
 func platformOf(name string) string {
+	if !strings.HasPrefix(name, "oxygen-agent-") {
+		return ""
+	}
 	n := strings.TrimSuffix(strings.TrimPrefix(name, "oxygen-agent-"), ".exe")
-	if n == name || !strings.Contains(n, "-") {
+	if !strings.Contains(n, "-") {
 		return ""
 	}
 	return n

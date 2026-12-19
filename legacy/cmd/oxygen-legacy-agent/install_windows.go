@@ -176,6 +176,55 @@ func writeResult(path string, port int, fp, errText string) {
 	ioutil.WriteFile(path, []byte(s), 0644)
 }
 
+const helperRun = "remotelyOxygen Helfer"
+
+// approve fragt den Benutzer dieses PCs (Standardknopf: Nein).
+func approve(origin string) bool {
+	text := "Die Weboberfläche\n\n    " + origin + "\n\nmöchte über den Oxygen-Helfer auf die Dateien dieses PCs zugreifen " +
+		"(alle Laufwerke, mit Ihren Rechten).\n\nNur zulassen, wenn Sie das gerade selbst im Dateitransfer angefordert haben."
+	r, _, _ := pMessageBoxW.Call(0, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16("remotelyOxygen-Helfer"))),
+		0x04|0x30|0x100|0x40000|0x10000) // MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2|MB_TOPMOST|MB_SETFOREGROUND
+	return r == 6
+}
+
+// doInstallHelper: Programm kopieren und den Helfer bei jeder Anmeldung starten (ohne Agent).
+func doInstallHelper(silent bool) int {
+	fail := func(msg string) int {
+		if !silent {
+			showError(msg)
+		}
+		return 1
+	}
+	if !isAdmin() {
+		return fail("Für die Einrichtung sind Administratorrechte nötig.")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return fail(err.Error())
+	}
+	dir := programDir()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fail(err.Error())
+	}
+	target := filepath.Join(dir, exeName)
+	if !strings.EqualFold(self, target) {
+		quiet("taskkill", "/F", "/IM", exeName, "/FI", "PID ne "+strconv.Itoa(os.Getpid()))
+		if err := copyFile(self, target); err != nil {
+			return fail("Programm kopieren: " + err.Error())
+		}
+	}
+	quiet("reg", "add", runKey, "/v", helperRun, "/t", "REG_SZ", "/d", `"`+target+`" -helper`, "/f")
+	for k, v := range map[string]string{"DisplayName": appName, "DisplayVersion": version, "Publisher": "remotelyOxygen",
+		"UninstallString": `"` + target + `" -uninstall`, "QuietUninstallString": `"` + target + `" -uninstall -silent`, "InstallLocation": dir} {
+		quiet("reg", "add", uninKey, "/v", k, "/t", "REG_SZ", "/d", v, "/f")
+	}
+	exec.Command(target, "-helper").Start()
+	if !silent {
+		info("Der Oxygen-Helfer ist eingerichtet und startet bei jeder Anmeldung.\n\nIm Dateitransfer der Weboberfläche „Diesen PC verbinden“ wählen.")
+	}
+	return 0
+}
+
 func doUninstall(data string, silent bool) int {
 	if !isAdmin() {
 		if !silent {
@@ -189,6 +238,7 @@ func doUninstall(data string, silent bool) int {
 	stopOthers()
 	cfg := loadConfig(data)
 	quiet("reg", "delete", runKey, "/v", appName, "/f")
+	quiet("reg", "delete", runKey, "/v", helperRun, "/f")
 	quiet("reg", "delete", uninKey, "/f")
 	quiet("netsh", "firewall", "delete", "portopening", "protocol=TCP", "port="+strconv.Itoa(cfg.Port))
 	// Das laufende Programm kann sich nicht selbst löschen: kurz warten, dann den Ordner entfernen

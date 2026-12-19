@@ -80,3 +80,28 @@ jobs:
           cache: false
       - run: go test -run "^TestWindowsDrive$" ./internal/files
       - run: go test -timeout 120s ./internal/auth ./internal/web ./internal/update ./internal/desktop ./internal/sys ./internal/term
+  legacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.10.8'
+          cache: false
+      - run: echo "GO110=$(go env GOROOT)" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - name: Windows-XP-Build (Go 1.10.8) und Anmeldeseite des Legacy-Agenten
+        run: |
+          legacy/build.sh 0.0.0-ci /tmp/legacy-dist
+          cd legacy && test -z "$(gofmt -l .)" && go vet ./... && GOOS=windows GOARCH=386 go vet ./...
+          go build -o /tmp/oxy-legacy ./cmd/oxygen-legacy-agent && cd ..
+          python3 -m venv /tmp/oxy-env && . /tmp/oxy-env/bin/activate && python3 -m pip install -q playwright
+          OXY_LEGACY_TEST="test:$(openssl rand -hex 16)" /tmp/oxy-legacy -run -data "$(mktemp -d)" &
+          pid=$!
+          for i in $(seq 50); do curl -ksf --max-time 1 https://127.0.0.1:16500/ -o /dev/null && break; sleep 0.2; done
+          python3 -I test/login_start.py --port 16500
+          kill $pid

@@ -36,6 +36,10 @@ func askInstall(string, int) int {
 }
 func doInstall(string, int, string, bool, string) int { return askInstall("", 0) }
 func doUninstall(string, bool) int                    { return askInstall("", 0) }
+func doInstallHelper(bool) int                        { return askInstall("", 0) }
+
+// approve: im Test über OXY_HELPER_AUTO=1
+func approve(origin string) bool { return os.Getenv("OXY_HELPER_AUTO") == "1" }
 
 func screens() (vw, vh, pw, ph int) { return 1920, 800, 1280, 800 }
 

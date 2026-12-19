@@ -16,10 +16,10 @@ Die Menüstruktur entspricht RemotelyAnywhere 12, ohne Platzhalter:
 | Bereich | Inhalt | Windows | Linux |
 |---|---|---|---|
 | Dashboard | Systeminformationen, Ereignisse, Prozesse, Netzwerkverkehr, Laufwerke, geplante Tasks, Zugriffe, Hotfixes | ✅ | ✅ |
-| Fernsteuerung | Live-Bild, Maus, Tastatur (Scancodes), Lupe, Zwischenablage, Einpassen/Strecken/1:1, echtes Vollbild, Bildschirmauflösung ändern, Whiteboard und Laserpointer, mehrere Fernbediener mit farbigen Mauszeigern, Hinweis vor Ort, nur ansehen | ✅ | Phase 3 |
-| Dateitransfer | Zwei-Fenster-Commander wie RA, Fortsetzen, Synchronisieren, ZIP, Editor | ✅ | ✅ |
+| Fernsteuerung | Live-Bild, Maus, Tastatur (Scancodes), Lupe, Zwischenablage, Einpassen/Strecken/1:1, echtes Vollbild, Bildschirmauflösung ändern, **Monitorauswahl (alle oder einzeln)**, **virtueller Monitor** (ohne angeschlossenen Monitor oder unsichtbar am Ort), Whiteboard und Laserpointer, mehrere Fernbediener mit farbigen Mauszeigern, Teilnehmer-Legende (wer von welchem Rechner), Chat-Seitenleiste, Hinweis vor Ort, nur ansehen | ✅ | Phase 3 |
+| Dateitransfer | Zwei-Fenster-Commander wie RA, Fortsetzen, Synchronisieren, ZIP, Editor, ohne Größenlimit; links **alle Laufwerke des eigenen PCs** über den [Oxygen-Helfer](docs/HELFER.md) statt ActiveX | ✅ | ✅ |
 | Desktopfreigabe | Einladungslink für Gäste (einmalig, befristet, wahlweise mit Steuerung) | ✅ | ✅ |
-| Dialog | Chat mit dem lokalen Benutzer, Nachricht als Fenster | ✅ | ✅ |
+| Dialog | Chat mit dem lokalen Benutzer: Chatfenster am Rechner, Antworten, Lesebestätigung, ungelesen-Zähler | ✅ | ✅ |
 | Computerverwaltung | Benutzer, Ereignisanzeige, Dienste, Prozesse mit Programmsymbolen und Priorität, Treiber, Registrierungseditor, Eingabeaufforderung, Neustartoptionen, Host-Bildschirmüberwachung | ✅ | ✅ (soweit es das System hat) |
 | Computereinstellungen | Umgebungsvariablen, virtueller Speicher, Zeit, freigegebene Ordner, automatische Prioritäten | ✅ | teilweise |
 | Serverfunktionen | Portweiterleitung mit Status, Active Directory | ✅ | ✅ |
@@ -27,6 +27,9 @@ Die Menüstruktur entspricht RemotelyAnywhere 12, ohne Platzhalter:
 | Leistungsinformationen | Übersicht, Laufwerkskapazität, Partitionen, offene Ports, geöffnete Dateien, DLLs, Anwendungen, Hardware, Gerätetreiber | ✅ | ✅ |
 | Sicherheit | Zugriffssteuerung, IP-Sperren, IP-Filter, Protokoll, Zertifikat, Kennwort, aktive Sitzungen | ✅ | ✅ |
 | Einstellungen | Erscheinungsbild (hell/dunkel), Netzwerk, Protokollierung, Fernsteuerung, erweitert, **Updates** | ✅ | ✅ |
+
+**Windows XP:** eigener Legacy-Agent (Fernsteuerung, Monitore, Dateitransfer) und XP-Helfer, siehe
+[docs/LEGACY.md](docs/LEGACY.md). Von XP aus werden alle Oxygen-Rechner mit Supermium im Browser gesteuert.
 
 ## Updates und Verteilung
 
@@ -44,7 +47,7 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 | **1** ✅ | Agent, Anmeldung (Windows-Konto, OIDC), Rollen, Fernsteuerung, Dateien, Terminal, Prozesse, Audit |
 | **2** ✅ | Komplette RA-Verwaltung (siehe oben), signierte Updates, Desktopfreigabe, Meldungen, Dunkelmodus |
 | **2b** | Windows-Dienst (SYSTEM) + Sitzungs-Helfer → Sperrbildschirm, Anmeldemaske, UAC bedienbar; Terminal/Dateien mit dem Token des angemeldeten Kontos |
-| **3** | Ton, Linux-Fernsteuerung (X11, später Wayland), Linux-Konten (PAM), mehrere Monitore, H.264 über WebCodecs |
+| **3** | Ton, Linux-Fernsteuerung (X11, später Wayland), Linux-Konten (PAM), H.264 über WebCodecs |
 | **4** | `oxygen-server`: zentraler Server, Agents verbinden sich ausgehend, Geräteübersicht, Gruppen, zentrale Update-Steuerung |
 | **5** | MSI-Installer, externes Sicherheitsaudit |
 

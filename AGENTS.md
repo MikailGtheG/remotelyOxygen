@@ -113,3 +113,12 @@ Fernwartung ist ein Generalschlüssel. Eine neue Funktion ist nie ein Grund, Sch
 
 Releases baut und signiert nur der Eigentümer (siehe `docs/UPDATES.md`). Agenten setzen keine Tags,
 ändern keine Versionsnummern in Releases und fassen den Signierschlüssel nicht an.
+
+## Windows XP (`legacy/`)
+
+- Eigenes Go-Modul, muss mit **Go 1.10.8** bauen (`legacy/build.sh`): keine Generics, kein `min`/`max`, kein
+  `any`, kein `os.ReadDir`, kein `strings.ReplaceAll`/`Cut`, kein `errors.Is`, kein `embed`, keine Methoden im
+  `ServeMux`-Muster. Zusätzlich mit aktuellem Go prüfen: `cd legacy && go vet ./... && GOOS=windows GOARCH=386 go vet ./...`.
+- Die API des Legacy-Agenten ist ein Ausschnitt der Agent-API. Ändert sich ein Vertrag (Dateien, Fernsteuerung,
+  Anmeldung), muss `legacy/` mitziehen; die Weboberfläche blendet über `features.legacy` aus, was XP nicht kann.
+- `legacy/xp/keys.go` ist eine Kopie von `internal/desktop/keys.go` – Änderungen dort hier nachziehen.

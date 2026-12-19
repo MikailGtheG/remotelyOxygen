@@ -5,6 +5,8 @@
 //	oxygen-legacy-agent.exe -install [-silent] [-port 16500] [-firewall all|subnet|none] [-result datei.ini]
 //	oxygen-legacy-agent.exe -uninstall [-silent]
 //	oxygen-legacy-agent.exe -run [-data ordner]
+//	oxygen-legacy-agent.exe -helper             Oxygen-Helfer für diesen XP-Arbeitsplatz (Laufwerke im Dateitransfer)
+//	oxygen-legacy-agent.exe -install-helper [-silent]   nur den Helfer einrichten (Start bei Anmeldung)
 package main
 
 import (
@@ -43,6 +45,8 @@ func main() {
 	install := flag.Bool("install", false, "installieren")
 	uninstall := flag.Bool("uninstall", false, "entfernen")
 	run := flag.Bool("run", false, "Agent starten")
+	helperMode := flag.Bool("helper", false, "Oxygen-Helfer starten (nur 127.0.0.1:16501)")
+	installHelper := flag.Bool("install-helper", false, "nur den Oxygen-Helfer einrichten")
 	silent := flag.Bool("silent", false, "ohne Rückfragen (Verteilung)")
 	port := flag.Int("port", 16500, "HTTPS-Port")
 	fw := flag.String("firewall", "all", "Firewall-Ausnahme: all, subnet oder none")
@@ -54,6 +58,10 @@ func main() {
 	switch {
 	case *showVersion:
 		fmt.Println("oxygen-legacy-agent", version)
+	case *helperMode:
+		runHelper(helperDir())
+	case *installHelper:
+		os.Exit(doInstallHelper(*silent))
 	case *install:
 		os.Exit(doInstall(*data, *port, *fw, *silent, *result))
 	case *uninstall:

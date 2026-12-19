@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.4.0",
+  "channel": "stable",
+  "published": "2026-12-19T14:47:41Z",
+  "rollout": 100,
+  "notes": "remotelyOxygen 0.4.0 – Monitore, virtueller Monitor, alle Laufwerke ohne ActiveX, neuer Chat, Windows XP\n\nFernsteuerung\n- Monitore: alle zusammen oder einen einzelnen Monitor zeigen und steuern (Menü „Monitore“); Maus, Tastatur und Whiteboard werden auf den gewählten Monitor umgerechnet, die Auswahl wird je Rechner gemerkt.\n- Virtueller Monitor (Setup-Aufgabe „Virtuellen Monitor bereitstellen“): schaltet sich automatisch ein, wenn kein Monitor angeschlossen ist; Admins können ihn für die Sitzung (unsichtbar am Ort, danach wieder aus) oder dauerhaft einschalten. Der Hinweis „Fernzugriff aktiv“ bleibt am Hauptbildschirm.\n- Teilnehmer-Legende: wer von welchem Rechner zugreift, welcher Windows-Benutzer dort angemeldet ist (über den Oxygen-Helfer), IP-Adresse, Browser, seit wann, steuert oder sieht zu. Details nur für Admins.\n- Chat-Seitenleiste direkt in der Fernsteuerung.\n\nDateitransfer\n- Alle Laufwerke des eigenen PCs (C:\\, D:\\, Netzlaufwerke) links wie bei RemotelyAnywhere – ohne ActiveX über den Oxygen-Helfer (einmal am PC bestätigen).\n- Übertragungen zwischen Helfer und Rechner in beide Richtungen, beliebig groß, mit Änderungsdatum.\n\nChat\n- Chatfenster am Rechner statt Meldungsbox: Verlauf mit Absender und Uhrzeit, Antworten vom Rechner, „Gelesen“, Zähler für ungelesene Nachrichten in Menü und Fenstertitel. Nachrichtentexte stehen nicht mehr im Audit-Log.\n\nVerteilung\n- Stille Installation: /VERYSILENT mit /PORT, /CONFIG, /LOGDAYS, /NETWORK, /USER, /RESULT und /MERGETASKS (firewall, desktop, helper, vdd); Installation als SYSTEM (GPO, Intune) ermittelt das angemeldete Konto. Anleitung: docs/VERTEILUNG.md.\n\nWindows XP\n- Legacy-Agent oxygen-legacy-agent-windows-386.exe: Fernsteuerung mit Monitorauswahl und Dateitransfer mit derselben Weboberfläche; Installation per Doppelklick oder -install -silent. Mit -install-helper wird er zum Oxygen-Helfer für XP-Arbeitsplätze (Supermium). Anleitung: docs/LEGACY.md. Prüfsummen in LEGACY-SHA256SUMS.\n\nSicherheit\n- Treiber des virtuellen Monitors nur bei Bedarf aktiv (seine Steuer-Pipe existiert sonst nicht), Einstellungen schreibgeschützt, Signatur in der CI geprüft.\n- Oxygen-Helfer nur auf 127.0.0.1, Kopplung je Weboberfläche nach Bestätigung, Schlüssel nur als Hash gespeichert.\n- Details: docs/SICHERHEIT.md (Abschnitt 0.4).",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "22e5062eb1976fcf15c1e7088dcee7c81d166cac1e07060413a40fd4343632ee",
+      "size": 9412756
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "e8b7e4b64679578121ff0da43522ef75d48f457149565a2cd610a5c476610ff9",
+      "size": 8913044
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "a4c59b424d41bc9b945531fc8225e126b42c7ff52c1f62d449b6c96c6cd22f14",
+      "size": 9946624
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "764dff579bb515e1fab07ade055778b71459cac7b75c53c3fddc1f59ff7b50f9",
+      "size": 9263616
+    }
+  }
+}

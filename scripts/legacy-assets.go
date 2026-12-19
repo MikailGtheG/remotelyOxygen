@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"go/format"
 	"io/fs"
 	"log"
 	"os"
@@ -50,7 +51,11 @@ func main() {
 		fmt.Fprintf(&buf, "\t\t%q: {etag: %q, data: %s},\n", n, hex.EncodeToString(sum[:8]), strconv.Quote(string(files[n])))
 	}
 	buf.WriteString("\t}\n}\n")
-	if err := os.WriteFile(*out, buf.Bytes(), 0o644); err != nil {
+	src, err := format.Source(buf.Bytes())
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile(*out, src, 0o644); err != nil {
 		log.Fatal(err)
 	}
 }
