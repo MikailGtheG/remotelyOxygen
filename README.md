@@ -52,6 +52,8 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 
 ### Windows (grafischer Installer)
 
+Im Windows-Testbuild öffnet das Symbol im Infobereich ein Menü für Status, Neustart und Beenden. Solange Bild oder Eingabe verbunden sind, bleibt am oberen Bildschirmrand ein Hinweis mit den Kontonamen sichtbar. Der Agent läuft in der angemeldeten Windows-Sitzung. Für einen Build ohne Konsolenfenster beim Linken des Agenten `-H=windowsgui` angeben.
+
 1. Aus den [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) **remotelyOxygen-Setup.exe** laden und den SHA-256-Wert mit `remotelyOxygen-Setup.exe.sha256` vergleichen (`Get-FileHash .\remotelyOxygen-Setup.exe`). Das Setup enthält genau die Programme, die gegen das signierte `manifest.json` geprüft wurden. Eine Authenticode-Signatur hat es noch nicht, deshalb warnt SmartScreen beim ersten Start.
 2. Setup starten und die Administratorabfrage bestätigen. Es wählt automatisch x64 oder ARM64.
 3. Bei einer Neuinstallation oder Neukonfiguration ist die Anmeldung für alle Quelladressen erreichbar, soweit die Firewall es erlaubt. Bei Bedarf unter Sicherheit den IP-Filter setzen. Die Firewall-Option ist standardmäßig aus.
