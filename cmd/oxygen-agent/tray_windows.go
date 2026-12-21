@@ -99,7 +99,7 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 		if len(names) == 0 && !installed {
 			label = status
 		}
-		current = strings.Join(ws.RemotePeers(), "\n")
+		current = strings.Join(names, "\n")
 		if dismissed != current || len(names) == 0 {
 			dismissed = ""
 		}

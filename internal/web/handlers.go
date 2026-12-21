@@ -231,7 +231,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 		http.Error(w, "Keine aktive Windows-Anzeige", http.StatusServiceUnavailable)
 		return
 	}
-	defer s.trackRemote(sess.Name)()
+	defer s.trackRemote(sess.Name + " · #" + chatPeer(sess)[:6])()
 	s.notifyRemote(sess)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -257,8 +257,8 @@ func (s *Server) notifyRemote(sess *auth.Session) {
 	}
 	s.notified[sess.ID] = time.Now()
 	s.notifyMu.Unlock()
-	// Mit Chatfenster vor Ort reicht der Hinweis im Chat (und die Anzeige unten rechts) – keine Meldungsbox.
-	s.chat.Note(sess.Name + " hat die Fernsteuerung gestartet.")
+	// Mit Chatfenster vor Ort reicht der Hinweis im Chat (und die Anzeige oben) – keine Meldungsbox.
+	s.chat.Note(sess.Name + " · #" + chatPeer(sess)[:6] + " hat die Fernsteuerung gestartet.")
 	if !s.chat.Since(s.chat.Last()).Window {
 		_ = s.admin.Sys.Message("remotelyOxygen", sess.Name+" ist per Fernsteuerung mit diesem Rechner verbunden.")
 	}
@@ -281,7 +281,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request, sess *auth.
 	}
 	// Host-Bildschirmüberwachung: auch Admins können bewusst nur zusehen (?view=1)
 	viewOnly := (sess.Role != config.RoleAdmin && !(sess.Guest && sess.GuestControl)) || r.URL.Query().Get("view") == "1"
-	defer s.trackRemote(sess.Name)()
+	defer s.trackRemote(sess.Name + " · #" + chatPeer(sess)[:6])()
 	ip := clientIP(r)
 	s.o.Audit.Write("remote.start", sess.Name, ip, map[string]string{"viewOnly": strconv.FormatBool(viewOnly)})
 	start := time.Now()
@@ -299,7 +299,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.o.Audit.Recent(n, r.URL.Query().Get("prefix")))
 }
 
-// Bild und Eingaben desselben Kontos werden im lokalen Status zusammengefasst.
+// Bild und Eingaben derselben Sitzung werden im lokalen Status zusammengefasst.
 func (s *Server) trackRemote(name string) func() {
 	s.notifyMu.Lock()
 	if s.watchers == nil {

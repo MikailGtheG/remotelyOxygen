@@ -480,7 +480,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
   function special(keys) {
     if (!ws || ws.readyState !== 1) { toast('Keine Verbindung zur Fernsteuerung', true); return; }
     img.focus();
-    wsSend({ t: 'rel' });
+    releaseKeys();
     wsSend({ t: 'sk', s: keys });
   }
   function connectWs() {
@@ -644,9 +644,34 @@ export function remoteView(main, me, { monitor = false } = {}) {
     const sy = Math.trunc(accY / 100), sx = Math.trunc(accX / 100);
     if (sy || sx) { accY -= sy * 100; accX -= sx * 100; wsSend({ t: 'w', dy: -sy * 120, dx: sx * 120 }); }
   }, { passive: false });
-  img.addEventListener('keydown', (e) => { if (tool || !active() || !e.code || e.code === 'F11') return; e.preventDefault(); wsSend({ t: 'kd', c: e.code }); });
-  img.addEventListener('keyup', (e) => { if (tool || !active() || !e.code || e.code === 'F11') return; e.preventDefault(); wsSend({ t: 'ku', c: e.code }); });
-  img.addEventListener('blur', () => wsSend({ t: 'rel' }));
+  // Nach Fokuswechseln kann das erste Ereignis bereits ein Tastengriff sein.
+  const held = new Set();
+  function releaseKeys() {
+    held.clear();
+    wsSend({ t: 'rel' });
+  }
+  function forwardKey(e) {
+    if (tool || !active() || !e.code || e.code === 'F11') return;
+    e.preventDefault();
+    const down = e.type === 'keydown';
+    for (const [prefix, pressed] of [['Control', e.ctrlKey], ['Alt', e.altKey], ['Shift', e.shiftKey], ['Meta', e.metaKey]]) {
+      if (e.code.startsWith(prefix)) continue;
+      const left = prefix + 'Left', right = prefix + 'Right';
+      if (pressed && down && !held.has(left) && !held.has(right)) {
+        held.add(left);
+        wsSend({ t: 'kd', c: left });
+      } else if (!pressed) {
+        for (const code of [left, right]) if (held.delete(code)) wsSend({ t: 'ku', c: code });
+      }
+    }
+    if (down) held.add(e.code);
+    else if (!held.delete(e.code)) return;
+    wsSend({ t: down ? 'kd' : 'ku', c: e.code });
+  }
+  img.addEventListener('keydown', forwardKey);
+  img.addEventListener('keyup', forwardKey);
+  img.addEventListener('blur', releaseKeys);
+  window.addEventListener('blur', releaseKeys);
 
   layout();
   startStream();
@@ -666,6 +691,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     document.removeEventListener('click', closeMenus);
     document.removeEventListener('fullscreenchange', onFullscreen);
     window.removeEventListener('keydown', onKeyShortcut);
+    window.removeEventListener('blur', releaseKeys);
     wsSend({ t: 'rel' });
     if (ws) ws.close();
     img.removeAttribute('src'); // beendet den MJPEG-Strom

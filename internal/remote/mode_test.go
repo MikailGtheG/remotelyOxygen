@@ -127,12 +127,12 @@ func TestStrokesPeersUndo(t *testing.T) {
 }
 func (d *modeDesk) Unicode(rune) {}
 
-type dualDesk struct {
+type independentModeDesk struct {
 	modeDesk
 	second modeDesk
 }
 
-func (d *dualDesk) Display(name string) desktop.Moder {
+func (d *independentModeDesk) Display(name string) desktop.Moder {
 	if name == "zweiter" {
 		return &d.second
 	}
@@ -140,7 +140,7 @@ func (d *dualDesk) Display(name string) desktop.Moder {
 }
 
 func TestIndependentDisplays(t *testing.T) {
-	d := &dualDesk{}
+	d := &independentModeDesk{}
 	rm := New(d)
 	rm.inputStart()
 	if err := rm.SetDisplayMode("unbekannt", 1280, 720); err == nil {
