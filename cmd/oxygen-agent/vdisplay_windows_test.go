@@ -49,12 +49,17 @@ func TestInstalledVirtualDisplay(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, mode := range modes {
-			if mode.W > 1920 || mode.H > 1080 || (mode.W == cur.W && mode.H == cur.H) {
+			if mode.W != 1280 || mode.H != 1024 {
 				continue
 			}
 			t.Logf("Moduswechsel auf %s: %+v → %+v", m.Device, cur, mode)
 			if err := r.SetDisplayMode(m.Device, mode.W, mode.H); err != nil {
 				t.Fatal(err)
+			}
+			for _, check := range r.Monitors() {
+				if check.Primary && len(before) > 0 && (check.W != before[0].W || check.H != before[0].H) {
+					t.Fatal("Auflösung des Hauptbildschirms wurde verändert")
+				}
 			}
 			if err := r.RestoreDisplay(m.Device); err != nil {
 				t.Fatal(err)
@@ -64,9 +69,10 @@ func TestInstalledVirtualDisplay(t *testing.T) {
 			if err != nil || cur.W != now.W || cur.H != now.H {
 				t.Fatalf("Wiederherstellung: %+v, %v", now, err)
 			}
+			t.Logf("Wiederhergestellt: %+v", now)
 			return
 		}
-		t.Log("Kein alternativer Modus bis Full HD verfügbar")
+		t.Fatalf("1280 × 1024 fehlt: %+v", modes)
 		return
 	}
 	t.Fatal("Kein adressierbarer virtueller Bildschirm")

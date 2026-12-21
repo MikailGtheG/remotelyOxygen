@@ -63,6 +63,8 @@ Der Agent läuft im Hintergrund ohne Konsolenfenster (Ausgaben stehen in `C:\Pro
 4. **Verbindung** – HTTPS-Port wählen (Standard 16500) und Aufbewahrung des Audit-Protokolls festlegen. Bei Erstinstallation und Neukonfiguration sind Uploads unbegrenzt.
 5. Das Setup prüft vor dem Öffnen die lokale HTTPS-Verbindung: Der Agent muss genau mit dem konfigurierten Zertifikat antworten (Byte-Vergleich, funktioniert auch mit eigenem Zertifikat ohne `127.0.0.1` als Namen). Schlägt das fehl, endet das Setup mit Code 10 und nennt die Ursache. Startmenü und Desktop verwenden den gewählten Port. Auf der Abschlussseite stehen Adresse und SHA-256-Fingerabdruck des Zertifikats. Beim ersten Öffnen im Browser vergleichen, dann mit einem Konto der Gruppe **Administratoren** anmelden.
 
+Beim optionalen virtuellen Monitor stehen neben Full HD, QHD und 4K auch kleinere Formate wie 1024 × 768 und 1280 × 1024 zur Verfügung. Die Auflösung bezieht sich auf den im Menü ausgewählten Monitor. Bei „Alle Monitore“ ist der Hauptbildschirm das Ziel.
+
 Was das Setup einrichtet:
 
 | | |
