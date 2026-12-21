@@ -17,7 +17,15 @@ import (
 
 // Der Dienst startet diesen Modus mit dem eingeschränkten interaktiven Token.
 // Es werden weder Agentenkonfiguration noch Systemschlüssel geladen.
-func init() { runHelper = serveHelper }
+func init() {
+	runHelper = serveHelper
+	if len(os.Args) >= 2 && (os.Args[1] == "-session" || os.Args[1] == "-helper") {
+		if os.Args[1] == "-session" {
+			os.Args = append(os.Args[:1], os.Args[2:]...)
+		}
+		go watchService()
+	}
+}
 
 func serveHelper() {
 	dir := os.Getenv("LOCALAPPDATA")

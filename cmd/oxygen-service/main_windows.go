@@ -61,17 +61,17 @@ func tasks(action string) {
 	}
 }
 
-// /End bestätigt nur den Auftrag. Solange die Aufgabenplanung den alten
-// Prozess noch als laufend führt, würde IgnoreNew den Neustart überspringen.
-func waitStopped() {
+// Die beiden Sitzungsprozesse beobachten STOP_PENDING und beenden sich
+// regulär. Erst nach Ablauf der Frist greift die Aufgabenplanung ein.
+func waitStopped() bool {
 	const script = `
 $ErrorActionPreference = 'Stop'
 $scheduler = New-Object -ComObject Schedule.Service
 $scheduler.Connect()
 $root = $scheduler.GetFolder('\')
 $tasks = @($root.GetTask('remotelyOxygen'), $root.GetTask('remotelyOxygen-Helfer'))
-for ($i = 0; $i -lt 40; $i++) {
-    if ($tasks[0].State -lt 4 -and $tasks[1].State -lt 4) { exit 0 }
+for ($i = 0; $i -lt 35; $i++) {
+    if ($tasks[0].State -eq 3 -and $tasks[1].State -eq 3) { exit 0 }
     Start-Sleep -Milliseconds 200
 }
 exit 1
@@ -84,7 +84,7 @@ exit 1
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	bin := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	_ = exec.CommandContext(ctx, bin, "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(data)).Run()
+	return exec.CommandContext(ctx, bin, "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(data)).Run() == nil
 }
 
 func run(argc, argv uintptr) uintptr {
@@ -105,8 +105,9 @@ func run(argc, argv uintptr) uintptr {
 			tasks("/Run")
 		case <-stop:
 			report(serviceStatus{state: 3, checkpoint: 1, hint: 25000})
-			tasks("/End")
-			waitStopped()
+			if !waitStopped() {
+				tasks("/End")
+			}
 			report(serviceStatus{state: 1})
 			return 0
 		}

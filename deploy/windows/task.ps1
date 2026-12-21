@@ -25,6 +25,10 @@ param(
     [string]$Out
 )
 $ErrorActionPreference = 'Stop'
+# Installationsschritte nutzen die systemeigenen Windows-PowerShell-Module.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $env:PSModulePath = Join-Path $PSHOME 'Modules'
+}
 $task = 'remotelyOxygen'
 $rule = 'remotelyOxygen'
 $helperTask = 'remotelyOxygen-Helfer'
@@ -79,6 +83,9 @@ function Install-Vdd {
     }
     $cat = (Get-ChildItem -LiteralPath $Vdd -Filter '*.cat' | Select-Object -First 1).FullName
     if (-not $cat) { throw 'Katalogdatei des Treibers fehlt' }
+    # Windows PowerShell muss sein eigenes Sicherheitsmodul verwenden,
+    # auch wenn das Setup aus PowerShell 7 gestartet wurde.
+    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
     $sig = Get-AuthenticodeSignature -LiteralPath $cat
     if ($sig.Status -ne 'Valid') { throw "Signatur des Treibers ungültig: $($sig.Status)" }
     $signer = $sig.SignerCertificate
@@ -157,7 +164,7 @@ switch ($Action) {
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 `
             -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName $task -Force -Settings $settings `
-            -Action (New-ScheduledTaskAction -Execute $Bin -Argument "-data `"$Data`"") `
+            -Action (New-ScheduledTaskAction -Execute $Bin -Argument "-session -data `"$Data`"") `
             -Principal (New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest) | Out-Null
         Register-ScheduledTask -TaskName $helperTask -Force -Settings $settings `
             -Action (New-ScheduledTaskAction -Execute $Bin -Argument '-helper') `
