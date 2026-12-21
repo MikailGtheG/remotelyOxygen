@@ -304,7 +304,8 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Args: String;
+  Args, VddReport: String;
+  VddDetail: AnsiString;
   Code: Integer;
 begin
   if CurStep <> ssPostInstall then Exit;
@@ -317,9 +318,11 @@ begin
   end;
   // Virtueller Monitor vor dem Start des Agenten: Ein Fehler hier verhindert die Installation nicht.
   if (PostError = '') and WizardIsTaskSelected('vdd') then begin
+    VddReport := ExpandConstant('{tmp}\vdd-error.txt');
     Hint := RunTask(ExpandConstant('{app}\task.ps1'), '-Action VddInstall -Bin "' + ExpandConstant('{app}\oxygen-agent.exe') +
-      '" -Vdd "' + ExpandConstant('{app}\vdd') + '"');
+      '" -Vdd "' + ExpandConstant('{app}\vdd') + '" -Out "' + VddReport + '"');
     if Hint <> '' then begin
+      if LoadStringFromFile(VddReport, VddDetail) then Hint := Trim(UTF8Decode(VddDetail));
       Hint := 'Virtueller Monitor nicht installiert: ' + Hint;
       Log(Hint);
       if not WizardSilent then MsgBox(Hint + #13#10 + 'remotelyOxygen funktioniert trotzdem; nur ohne virtuellen Monitor.', mbInformation, MB_OK);

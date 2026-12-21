@@ -186,17 +186,21 @@ jobs:
           $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=vdd /RESULT=`"$ini`" /LOG=`"$env:RUNNER_TEMP\vdd.log`"" -PassThru -Wait
           Get-Content $ini
           if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\vdd.log" -Tail 40; throw "Setup: $($p.ExitCode)" }
-          $dev = Get-PnpDevice -HardwareID 'Root\MttVDD' -ErrorAction SilentlyContinue
+          $dev = Get-CimInstance Win32_PnPEntity | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }
           $dev | Format-List FriendlyName, Status, Problem, InstanceId
-          if (!$dev) { throw 'Gerät nicht angelegt' }
+          if (!$dev) {
+            Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 160 | Select-String '!!!|MttVDD|Error|Exit status'
+            throw 'Gerät nicht angelegt'
+          }
+          if (Select-String -Quiet -Path $ini -Pattern '^Hinweis=Virtueller Monitor nicht installiert') { throw 'Einrichtung des Anzeigetreibers fehlgeschlagen' }
           # deaktiviert – außer der Agent hat ihn eingeschaltet, weil die Runner-VM keinen Monitor hat
-          if ($dev.Problem -ne 'CM_PROB_DISABLED') { Write-Host "Hinweis: Gerät aktiv ($($dev.Status)) – Agent-Log:"; Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 20 -ErrorAction SilentlyContinue }
+          if ($dev.ConfigManagerErrorCode -ne 22) { Write-Host "Hinweis: Gerät aktiv ($($dev.Status)) – Agent-Log:"; Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 20 -ErrorAction SilentlyContinue }
           if ((Get-ItemProperty 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver').VDDPATH -ne "$app\vdd") { throw 'VDDPATH falsch' }
           $pub = Get-ChildItem Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -match 'SignPath'
           if ($pub) { throw 'Zertifikat blieb vertrauenswürdig' }
           $proc = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           Start-Sleep 2
-          if (Get-PnpDevice -HardwareID 'Root\MttVDD' -ErrorAction SilentlyContinue) { throw 'Gerät nicht entfernt' }
+          if (Get-CimInstance Win32_PnPEntity | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) { throw 'Gerät nicht entfernt' }
           if (Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -like '*\mttvdd.inf' }) { throw 'Treiberpaket nicht entfernt' }
       - uses: actions/upload-artifact@v4
         with:

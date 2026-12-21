@@ -91,8 +91,8 @@ function Install-Vdd {
     $added = -not ($store.Certificates | Where-Object Thumbprint -eq $signer.Thumbprint)
     if ($added) { $store.Add($signer) }
     try {
-        $p = Start-Process -FilePath $Bin -ArgumentList @('-vdd-install', "`"$inf`"") -Wait -PassThru -WindowStyle Hidden
-        if ($p.ExitCode -ne 0) { throw "Installation des virtuellen Monitors fehlgeschlagen (Code $($p.ExitCode))" }
+        $report = & $Bin -vdd-install $inf 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "Installation des virtuellen Monitors fehlgeschlagen (Code $LASTEXITCODE) $report" }
     } finally {
         if ($added) { $store.Remove($signer) }
         $store.Close()
@@ -111,7 +111,17 @@ function Remove-Vdd {
 }
 
 switch ($Action) {
-    'VddInstall' { Install-Vdd }
+    'VddInstall' {
+        try {
+            Install-Vdd
+        } catch {
+            if ($Out) {
+                $detail = "Zeile $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -replace '[\r\n]+', ' '
+                [IO.File]::WriteAllText($Out, $detail, (New-Object Text.UTF8Encoding $false))
+            }
+            throw
+        }
+    }
     'VddRemove' { Remove-Vdd }
     # Installation als SYSTEM (GPO, Intune): Konto ermitteln, das gerade an der Konsole angemeldet ist
     'ConsoleUser' {
