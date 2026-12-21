@@ -46,6 +46,41 @@
             <height>2160</height>
             <refresh_rate>60</refresh_rate>
         </resolution>
+        <resolution>
+            <width>1600</width>
+            <height>900</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>1366</width>
+            <height>768</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>1280</width>
+            <height>1024</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>1280</width>
+            <height>800</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>1280</width>
+            <height>720</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>1024</width>
+            <height>768</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
+        <resolution>
+            <width>800</width>
+            <height>600</height>
+            <refresh_rate>60</refresh_rate>
+        </resolution>
     </resolutions>
 
     <!-- === LOGGING CONFIGURATION === -->

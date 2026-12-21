@@ -1,7 +1,7 @@
 ﻿; Grafisches Installationsprogramm für remotelyOxygen (Inno Setup 6).
 ; Bauen: ISCC /DAppVer=0.2.1 deploy\windows\setup.iss  (erwartet dist\oxygen-setup.exe und die Agenten für amd64/arm64)
 ;
-; Installiert wie install.ps1: Programm in "Programme", Daten in %ProgramData%\remotelyOxygen (nur SYSTEM,
+; Installiert zusätzlich den automatischen Windows-Startdienst. Programm in "Programme", Daten in %ProgramData%\remotelyOxygen (nur SYSTEM,
 ; Administratoren und der Benutzer), geplante Aufgabe "remotelyOxygen" mit höchsten Rechten bei Anmeldung.
 ; Über genau diese Aufgabe startet das Update-System den Agenten nach einem Update neu.
 #ifndef AppVer
@@ -23,7 +23,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 WizardStyle=modern
 OutputDir=..\..\dist
-OutputBaseFilename=remotelyOxygen-Setup
+OutputBaseFilename=remotelyOxygen-Modern
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\oxygen-agent.exe
@@ -39,9 +39,10 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 Name: "firewall"; Description: "Windows-Firewall für private und Domänennetze öffnen (alle Quelladressen)"; Check: CanSetFirewall
 Name: "desktop"; Description: "Verknüpfung zur Weboberfläche auf dem Desktop"; Flags: unchecked
 Name: "vdd"; Description: "Virtuellen Monitor bereitstellen (Fernsteuerung ohne angeschlossenen Monitor, unsichtbarer Zusatzmonitor)"; Flags: unchecked
-Name: "helper"; Description: "Oxygen-Helfer bei der Anmeldung starten (Dateitransfer: alle Laufwerke dieses PCs, wie das RA-Steuerelement)"; Flags: unchecked
 
 [Files]
+Source: "..\..\dist\oxygen-service-amd64.exe"; DestDir: "{commonpf64}\remotelyOxygen Service"; DestName: "oxygen-service.exe"; Check: not IsArm64; Flags: ignoreversion
+Source: "..\..\dist\oxygen-service-arm64.exe"; DestDir: "{commonpf64}\remotelyOxygen Service"; DestName: "oxygen-service.exe"; Check: IsArm64; Flags: ignoreversion
 Source: "..\..\dist\oxygen-setup.exe"; Flags: dontcopy
 Source: "task.ps1"; Flags: dontcopy
 Source: "task.ps1"; DestDir: "{app}"; Flags: ignoreversion
@@ -57,14 +58,13 @@ Source: "vdd\vdd_settings.xml"; DestDir: "{app}\vdd"; Tasks: vdd; Flags: ignorev
 Source: "vdd\LICENSE-VirtualDisplayDriver.txt"; DestDir: "{app}\vdd"; Tasks: vdd; Flags: ignoreversion
 
 [Registry]
-Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "remotelyOxygen-Helfer"; ValueData: """{app}\oxygen-helper.exe"""; Flags: uninsdeletevalue; Tasks: helper
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "remotelyOxygen-Helfer"; Flags: deletevalue
 
 [Icons]
 Name: "{group}\remotelyOxygen-Weboberfläche"; Filename: "https://127.0.0.1:{code:GetPort}/"
 Name: "{autodesktop}\remotelyOxygen"; Filename: "https://127.0.0.1:{code:GetPort}/"; Tasks: desktop
 
 [Run]
-Filename: "{app}\oxygen-helper.exe"; Flags: nowait runasoriginaluser skipifsilent; Tasks: helper; Check: ConsoleReady
 Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öffnen"; Flags: shellexec postinstall skipifsilent nowait runasoriginaluser; Check: ConsoleReady
 
 [UninstallRun]
@@ -304,7 +304,8 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Args: String;
+  Args, VddReport: String;
+  VddDetail: AnsiString;
   Code: Integer;
 begin
   if CurStep <> ssPostInstall then Exit;
@@ -317,9 +318,11 @@ begin
   end;
   // Virtueller Monitor vor dem Start des Agenten: Ein Fehler hier verhindert die Installation nicht.
   if (PostError = '') and WizardIsTaskSelected('vdd') then begin
+    VddReport := ExpandConstant('{tmp}\vdd-error.txt');
     Hint := RunTask(ExpandConstant('{app}\task.ps1'), '-Action VddInstall -Bin "' + ExpandConstant('{app}\oxygen-agent.exe') +
-      '" -Vdd "' + ExpandConstant('{app}\vdd') + '"');
+      '" -Vdd "' + ExpandConstant('{app}\vdd') + '" -Out "' + VddReport + '"');
     if Hint <> '' then begin
+      if LoadStringFromFile(VddReport, VddDetail) then Hint := Trim(UTF8Decode(VddDetail));
       Hint := 'Virtueller Monitor nicht installiert: ' + Hint;
       Log(Hint);
       if not WizardSilent then MsgBox(Hint + #13#10 + 'remotelyOxygen funktioniert trotzdem; nur ohne virtuellen Monitor.', mbInformation, MB_OK);
@@ -340,7 +343,7 @@ begin
     if not Exec(ExpandConstant('{tmp}\oxygen-setup.exe'), '-data "' + DataDir + '" -probe -port=' + EffectivePort,
         '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       PostError := 'Die Weboberfläche antwortet nicht unter https://127.0.0.1:' + EffectivePort +
-        '/ mit dem erwarteten Zertifikat. Bitte prüfen Sie ' + DataDir + '\agent.log und die Aufgabe remotelyOxygen.';
+        '/ mit dem erwarteten Zertifikat. Bitte prüfen Sie ' + DataDir + '\agent.log und den Dienst remotelyOxygen.';
   end;
   if PostError <> '' then begin
     Log(PostError);

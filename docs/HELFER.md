@@ -1,15 +1,13 @@
 # Oxygen-Helfer – alle Laufwerke des eigenen PCs im Dateitransfer
 
 RemotelyAnywhere zeigt im Dateitransfer links die Laufwerke des eigenen PCs über ein ActiveX-Steuerelement
-(nur Internet Explorer). remotelyOxygen löst das ohne ActiveX: Der **Oxygen-Helfer** (`oxygen-helper.exe`) ist ein
-kleines Programm auf dem PC, an dem Sie sitzen. Die Weboberfläche spricht ihn direkt im Browser an; danach
+(nur Internet Explorer). remotelyOxygen löst das ohne ActiveX: Der **Oxygen-Helfer** ist eine Funktion auf dem PC, an dem Sie sitzen. Die Weboberfläche spricht ihn direkt im Browser an; danach
 steht links die vollständige Laufwerksliste (C:\, D:\, Netzlaufwerke, Orte) mit allen Funktionen wie rechts:
 Kopieren, Verschieben, Replizieren, Synchronisieren, Fortsetzen, Papierkorb – ohne Größenlimit.
 
 ## Einrichten
 
-1. Helfer starten: im Setup die Aufgabe „Oxygen-Helfer bei der Anmeldung starten“ wählen
-   (still: `/MERGETASKS="helper"`) oder in der Weboberfläche unter *Dateitransfer* „Helfer herunterladen“ (nur Admins).
+1. Bei grafisch installierten Agenten startet der Dienst den Helfer automatisch als `oxygen-agent.exe -helper` in der Benutzersitzung. Er bekommt keinen eigenen Windows-Dienst. Für reine Bedienplätze bleibt unter *Dateitransfer* „Helfer herunterladen“ verfügbar (nur Admins).
 2. *Dateitransfer* öffnen → „Diesen PC verbinden“.
 3. Am eigenen PC fragt der Helfer: „Darf https://… auf die Dateien dieses PCs zugreifen?“ – **Ja**.
 

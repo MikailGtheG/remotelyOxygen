@@ -8,7 +8,7 @@
     task.ps1 -Action VddInstall -Bin <oxygen-agent.exe> -Vdd <Ordner mit MttVDD.inf und vdd_settings.xml>
     task.ps1 -Action VddRemove  -Bin <oxygen-agent.exe>
 
-  Register legt dasselbe an wie install.ps1: Datenordner nur für SYSTEM, Administratoren und den Benutzer,
+  Register richtet den Startdienst und zwei interaktive Aufgaben ein. Datenordner nur für SYSTEM, Administratoren und den Benutzer,
   geplante Aufgabe "remotelyOxygen" (bei Anmeldung, höchste Rechte, Neustart bei Absturz – das Update-System
   startet über genau diese Aufgabe neu) und auf Wunsch eine Firewall-Regel für private und Domänennetze.
 #>
@@ -25,10 +25,30 @@ param(
     [string]$Out
 )
 $ErrorActionPreference = 'Stop'
+# Installationsschritte nutzen die systemeigenen Windows-PowerShell-Module.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $env:PSModulePath = Join-Path $PSHOME 'Modules'
+}
 $task = 'remotelyOxygen'
 $rule = 'remotelyOxygen'
+$helperTask = 'remotelyOxygen-Helfer'
+$serviceExe = Join-Path $env:ProgramW6432 'remotelyOxygen Service\oxygen-service.exe'
+$servicePath = '"' + $serviceExe + '"'
+
+function Get-OxygenService {
+    $svc = Get-CimInstance Win32_Service -Filter "Name='remotelyOxygen'"
+    if ($svc -and ($svc.PathName -ne $servicePath -or $svc.StartName -ne 'LocalSystem')) {
+        throw 'Ein anderer Dienst verwendet bereits den Namen remotelyOxygen.'
+    }
+    return $svc
+}
 
 function Stop-Agent {
+    if (Get-OxygenService) {
+        Stop-Service -Name $task -ErrorAction Stop
+        (Get-Service -Name $task).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    }
+    Stop-ScheduledTask -TaskName $helperTask -ErrorAction SilentlyContinue
     Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Get-Process oxygen-agent -ErrorAction SilentlyContinue | Stop-Process -Force
     # Port wird erst nach Prozessende frei
@@ -63,6 +83,9 @@ function Install-Vdd {
     }
     $cat = (Get-ChildItem -LiteralPath $Vdd -Filter '*.cat' | Select-Object -First 1).FullName
     if (-not $cat) { throw 'Katalogdatei des Treibers fehlt' }
+    # Windows PowerShell muss sein eigenes Sicherheitsmodul verwenden,
+    # auch wenn das Setup aus PowerShell 7 gestartet wurde.
+    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
     $sig = Get-AuthenticodeSignature -LiteralPath $cat
     if ($sig.Status -ne 'Valid') { throw "Signatur des Treibers ungültig: $($sig.Status)" }
     $signer = $sig.SignerCertificate
@@ -75,8 +98,8 @@ function Install-Vdd {
     $added = -not ($store.Certificates | Where-Object Thumbprint -eq $signer.Thumbprint)
     if ($added) { $store.Add($signer) }
     try {
-        $p = Start-Process -FilePath $Bin -ArgumentList @('-vdd-install', "`"$inf`"") -Wait -PassThru -WindowStyle Hidden
-        if ($p.ExitCode -ne 0) { throw "Installation des virtuellen Monitors fehlgeschlagen (Code $($p.ExitCode))" }
+        $report = & $Bin -vdd-install $inf 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "Installation des virtuellen Monitors fehlgeschlagen (Code $LASTEXITCODE) $report" }
     } finally {
         if ($added) { $store.Remove($signer) }
         $store.Close()
@@ -95,7 +118,17 @@ function Remove-Vdd {
 }
 
 switch ($Action) {
-    'VddInstall' { Install-Vdd }
+    'VddInstall' {
+        try {
+            Install-Vdd
+        } catch {
+            if ($Out) {
+                $detail = "Zeile $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -replace '[\r\n]+', ' '
+                [IO.File]::WriteAllText($Out, $detail, (New-Object Text.UTF8Encoding $false))
+            }
+            throw
+        }
+    }
     'VddRemove' { Remove-Vdd }
     # Installation als SYSTEM (GPO, Intune): Konto ermitteln, das gerade an der Konsole angemeldet ist
     'ConsoleUser' {
@@ -107,6 +140,11 @@ switch ($Action) {
     'Prepare' { Protect-Data }
     'Remove' {
         Stop-Agent
+        if (Get-OxygenService) {
+            & "$env:SystemRoot\System32\sc.exe" delete $task | Out-Null
+            if ($LASTEXITCODE) { throw 'Startdienst konnte nicht entfernt werden' }
+        }
+        Unregister-ScheduledTask -TaskName $helperTask -Confirm:$false -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
         Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     }
@@ -126,9 +164,19 @@ switch ($Action) {
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 `
             -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName $task -Force -Settings $settings `
-            -Action (New-ScheduledTaskAction -Execute $Bin -Argument "-data `"$Data`"") `
-            -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $User) `
+            -Action (New-ScheduledTaskAction -Execute $Bin -Argument "-session -data `"$Data`"") `
             -Principal (New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest) | Out-Null
-        Start-ScheduledTask -TaskName $task
+        Register-ScheduledTask -TaskName $helperTask -Force -Settings $settings `
+            -Action (New-ScheduledTaskAction -Execute $Bin -Argument '-helper') `
+            -Principal (New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited) | Out-Null
+        if (!(Test-Path -LiteralPath $serviceExe -PathType Leaf)) { throw 'Programmdatei des Startdienstes fehlt' }
+        if (!(Get-OxygenService)) {
+            New-Service -Name $task -DisplayName 'remotelyOxygen' -BinaryPathName $servicePath -StartupType Automatic `
+                -DependsOn Schedule -Description 'Startet Agent und lokalen Dateizugriff im eingerichteten Benutzerkonto.' | Out-Null
+        } else {
+            Set-Service -Name $task -StartupType Automatic
+        }
+        Start-Service -Name $task
+        (Get-Service -Name $task).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     }
 }

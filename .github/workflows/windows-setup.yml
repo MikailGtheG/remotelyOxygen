@@ -10,7 +10,33 @@ on:
 permissions:
   contents: read
 jobs:
+  legacy-setup:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.10.8'
+          cache: false
+      - run: echo "GO110=$(go env GOROOT)" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - name: Bauen und prüfen
+        run: |
+          cd legacy && go vet ./... && GOOS=windows GOARCH=386 go vet ./... && cd ..
+          legacy/build.sh 0.0.0-dev dist-legacy
+          cd dist-legacy && sha256sum oxygen-legacy-agent-windows-386.exe > LEGACY-SHA256SUMS && cat LEGACY-SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacy-setup
+          path: dist-legacy/oxygen-legacy-agent-windows-386.exe
+          if-no-files-found: error
   setup:
+    needs: legacy-setup
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -37,6 +63,10 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           go vet ./cmd/oxygen-setup
           if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/download-artifact@v4
+        with:
+          name: legacy-setup
+          path: dist
       - name: Setup bauen
         run: |
           $env:CGO_ENABLED = '0'
@@ -75,6 +105,32 @@ jobs:
           if (!(Test-Path "$app\oxygen-agent.exe")) { throw 'Agent fehlt' }
           if (!(Test-Path "$app\oxygen-helper.exe")) { throw 'Helfer fehlt' }
           if (!(Get-ScheduledTask -TaskName remotelyOxygen -ErrorAction SilentlyContinue)) { throw 'Geplante Aufgabe fehlt' }
+          $svc = Get-Service -Name remotelyOxygen -ErrorAction Stop
+          if ($svc.Status -ne 'Running' -or $svc.StartType -ne 'Automatic') { throw 'Startdienst fehlt' }
+          $svc.Dispose()
+          # Dienst ohne Benutzerwechsel neu starten. Beide Prozesse müssen über
+          # den Dienst zurückkommen, auch ohne erneute Anmeldung.
+          Restart-Service -Name remotelyOxygen -ErrorAction Stop
+          $web = $null
+          for ($i = 0; !$web -and $i -lt 30; $i++) {
+            Start-Sleep -Milliseconds 500
+            $web = Get-NetTCPConnection -LocalPort 24443 -State Listen -ErrorAction SilentlyContinue
+          }
+          if (!$web) {
+            Get-Service remotelyOxygen | Format-List Status,StartType
+            Get-ScheduledTask -TaskName 'remotelyOxygen*' | Get-ScheduledTaskInfo | Format-List TaskName,LastRunTime,LastTaskResult
+            Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 8 -ErrorAction SilentlyContinue
+            throw 'Webkonsole nach Dienstneustart nicht erreichbar'
+          }
+          $listener = Get-NetTCPConnection -LocalPort 16501 -State Listen -ErrorAction SilentlyContinue
+          for ($i = 0; !$listener -and $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 500
+            $listener = Get-NetTCPConnection -LocalPort 16501 -State Listen -ErrorAction SilentlyContinue
+          }
+          if (!$listener -or $listener.LocalAddress -ne '127.0.0.1') { throw 'Lokaler Helfer nicht am Loopback-Port' }
+          if ((Get-Process -Id $listener.OwningProcess).ProcessName -ne 'oxygen-agent') { throw 'Falscher Helferprozess' }
+          $helper = Get-ScheduledTask -TaskName remotelyOxygen-Helfer -ErrorAction Stop
+          if ($helper.Principal.RunLevel -ne 'Limited' -or $helper.Actions.Arguments -ne '-helper') { throw 'Helfer falsch eingerichtet' }
           $acl = (Get-Acl "$env:ProgramData\remotelyOxygen").Access | Where-Object { $_.IdentityReference -match 'Users|Benutzer' }
           if ($acl) { throw 'Datenordner für alle Benutzer lesbar' }
           function Test-DataAccess {
@@ -123,8 +179,11 @@ jobs:
           Start-Sleep 2
           if ($proc.ExitCode -or (Test-Path "$app\oxygen-agent.exe") -or !(Test-Path $cfg)) { throw 'Fehler beim Entfernen' }
           if (Get-ScheduledTask -TaskName remotelyOxygen -ErrorAction SilentlyContinue) { throw 'Geplante Aufgabe nicht entfernt' }
+          if (Get-ScheduledTask -TaskName remotelyOxygen-Helfer -ErrorAction SilentlyContinue) { throw 'Helferaufgabe nicht entfernt' }
+          if (Get-Service remotelyOxygen -ErrorAction SilentlyContinue) { throw 'Dienst nicht entfernt' }
       # Treiberinstallation hängt von der Runner-VM ab: Ergebnis wird gemeldet, blockiert aber nicht
       - name: Virtueller Monitor installieren und entfernen
+        if: ${{ !cancelled() && hashFiles('dist/remotelyOxygen-Setup.exe') != '' }}
         continue-on-error: true
         run: |
           $ErrorActionPreference = 'Stop'
@@ -133,18 +192,27 @@ jobs:
           $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=vdd /RESULT=`"$ini`" /LOG=`"$env:RUNNER_TEMP\vdd.log`"" -PassThru -Wait
           Get-Content $ini
           if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\vdd.log" -Tail 40; throw "Setup: $($p.ExitCode)" }
-          $dev = Get-PnpDevice -HardwareID 'Root\MttVDD' -ErrorAction SilentlyContinue
-          $dev | Format-List FriendlyName, Status, Problem, InstanceId
-          if (!$dev) { throw 'Gerät nicht angelegt' }
+          $dev = Get-CimInstance Win32_PnPEntity | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }
+          $dev | Format-List Name, Status, ConfigManagerErrorCode, PNPDeviceID
+          if (!$dev) {
+            Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 160 | Select-String '!!!|MttVDD|Error|Exit status'
+            throw 'Gerät nicht angelegt'
+          }
+          if (Select-String -Quiet -Path $ini -Pattern '^Hinweis=Virtueller Monitor nicht installiert') { throw 'Einrichtung des Anzeigetreibers fehlgeschlagen' }
           # deaktiviert – außer der Agent hat ihn eingeschaltet, weil die Runner-VM keinen Monitor hat
-          if ($dev.Problem -ne 'CM_PROB_DISABLED') { Write-Host "Hinweis: Gerät aktiv ($($dev.Status)) – Agent-Log:"; Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 20 -ErrorAction SilentlyContinue }
+          if ($dev.ConfigManagerErrorCode -ne 22) { Write-Host "Hinweis: Gerät aktiv ($($dev.Status)) – Agent-Log:"; Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 20 -ErrorAction SilentlyContinue }
           if ((Get-ItemProperty 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver').VDDPATH -ne "$app\vdd") { throw 'VDDPATH falsch' }
           $pub = Get-ChildItem Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -match 'SignPath'
           if ($pub) { throw 'Zertifikat blieb vertrauenswürdig' }
+          Stop-Service remotelyOxygen -ErrorAction Stop
+          $env:OXY_TEST_VDD = '1'
+          go test -count=1 -timeout 60s -v -run '^TestInstalledVirtualDisplay$' ./cmd/oxygen-agent
+          $displayResult = $LASTEXITCODE
           $proc = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           Start-Sleep 2
-          if (Get-PnpDevice -HardwareID 'Root\MttVDD' -ErrorAction SilentlyContinue) { throw 'Gerät nicht entfernt' }
+          if (Get-CimInstance Win32_PnPEntity | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) { throw 'Gerät nicht entfernt' }
           if (Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -like '*\mttvdd.inf' }) { throw 'Treiberpaket nicht entfernt' }
+          if ($displayResult) { throw 'Aktiver Zusatzmonitor oder Auflösungswechsel fehlgeschlagen' }
       - uses: actions/upload-artifact@v4
         with:
           name: remotelyOxygen-Windows-Setup-Test

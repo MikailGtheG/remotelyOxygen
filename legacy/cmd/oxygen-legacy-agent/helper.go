@@ -51,7 +51,8 @@ func helperDir() string {
 
 func runHelper(dir string) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		fatal("Helfer: %v", err)
+		log.Printf("Helfer: %v", err)
+		return
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:16501")
 	if err != nil {
@@ -70,7 +71,9 @@ func runHelper(dir string) {
 		}
 	}
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
-	log.Fatal(srv.Serve(ln))
+	if err := srv.Serve(ln); err != nil {
+		log.Printf("Helfer beendet: %v", err)
+	}
 }
 
 func validOrigin(o string) bool {
