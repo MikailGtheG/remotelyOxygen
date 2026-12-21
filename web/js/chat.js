@@ -150,15 +150,15 @@ export function chatPanel(parent, { compact = false } = {}) {
     empty.classList.toggle('hidden', store.msgs.length > 0);
     const rows = [];
     let day = '', prev = null;
-    const lastMine = [...store.msgs].reverse().find((m) => m.side === 'remote' && m.from === (state.me && state.me.name));
+    const lastMine = [...store.msgs].reverse().find((m) => m.side === 'remote' && state.me && (m.peer ? m.peer === state.me.chatPeer : m.from === state.me.name));
     for (const m of store.msgs) {
       const d = dayLabel(m.time);
       if (d !== day) { rows.push(h('li', { class: 'cl-day' }, h('span', {}, d))); day = d; prev = null; }
       if (m.id === firstUnread) rows.push(h('li', { class: 'cl-new' }, h('span', {}, 'Neue Nachrichten')));
       if (m.side === 'system') { rows.push(h('li', { class: 'cl-sys' }, m.text + ' · ' + time(m.time))); prev = null; continue; }
-      const mine = m.side === 'remote' && m.from === (state.me && state.me.name);
+      const mine = m.side === 'remote' && state.me && (m.peer ? m.peer === state.me.chatPeer : m.from === state.me.name);
       // Aufeinanderfolgende Nachrichten desselben Absenders innerhalb von 5 Minuten zusammenfassen
-      const grouped = prev && prev.side === m.side && prev.from === m.from && new Date(m.time) - new Date(prev.time) < 5 * 60000;
+      const grouped = prev && prev.side === m.side && prev.peer === m.peer && prev.from === m.from && new Date(m.time) - new Date(prev.time) < 5 * 60000;
       const who = mine ? 'Sie' : m.side === 'local' ? (m.from || 'Benutzer am Rechner') + ' (am Rechner)' : m.from;
       const li = h('li', { class: 'cl-msg ' + (mine ? 'mine' : m.side === 'local' ? 'local' : 'other') + (grouped ? ' grouped' : '') },
         grouped ? null : h('div', { class: 'cl-who' }, h('b', {}, who), h('time', { datetime: m.time }, time(m.time))),

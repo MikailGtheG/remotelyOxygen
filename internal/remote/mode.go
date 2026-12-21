@@ -12,8 +12,14 @@ type Mode = desktop.Mode
 
 var ErrNoModes = errors.New("Auflösung kann auf diesem System nicht geändert werden")
 
-func (rm *Remote) moder() desktop.Moder {
+func (rm *Remote) moder(device string) desktop.Moder {
 	if rm == nil {
+		return nil
+	}
+	if device != "" {
+		if displays, ok := rm.d.(interface{ Display(string) desktop.Moder }); ok {
+			return displays.Display(device)
+		}
 		return nil
 	}
 	m, _ := rm.d.(desktop.Moder)
@@ -21,11 +27,15 @@ func (rm *Remote) moder() desktop.Moder {
 }
 
 // CanChangeMode: Der Browser bietet „Auflösung“ nur an, wenn das System es kann.
-func (rm *Remote) CanChangeMode() bool { return rm.moder() != nil }
+func (rm *Remote) CanChangeMode() bool { return rm.moder("") != nil }
 
 // Modes liefert die aktuelle und alle wählbaren Auflösungen (absteigend, je Größe die höchste Bildrate).
 func (rm *Remote) Modes() (Mode, []Mode, bool, error) {
-	md := rm.moder()
+	return rm.DisplayModes("")
+}
+
+func (rm *Remote) DisplayModes(device string) (Mode, []Mode, bool, error) {
+	md := rm.moder(device)
 	if md == nil {
 		return Mode{}, nil, false, ErrNoModes
 	}
@@ -54,14 +64,18 @@ func (rm *Remote) Modes() (Mode, []Mode, bool, error) {
 		return out[i].H > out[j].H
 	})
 	rm.modeMu.Lock()
-	changed := rm.changed
+	changed := rm.changed[device]
 	rm.modeMu.Unlock()
 	return cur, out, changed, nil
 }
 
 // SetMode stellt nur Auflösungen ein, die das System selbst anbietet.
 func (rm *Remote) SetMode(w, h int) error {
-	_, all, _, err := rm.Modes()
+	return rm.SetDisplayMode("", w, h)
+}
+
+func (rm *Remote) SetDisplayMode(device string, w, h int) error {
+	_, all, _, err := rm.DisplayModes(device)
 	if err != nil {
 		return err
 	}
@@ -69,10 +83,17 @@ func (rm *Remote) SetMode(w, h int) error {
 		if m.W == w && m.H == h {
 			rm.modeMu.Lock()
 			defer rm.modeMu.Unlock()
-			if err := rm.moder().SetMode(m); err != nil {
+			md := rm.moder(device)
+			if md == nil {
+				return ErrNoModes
+			}
+			if err := md.SetMode(m); err != nil {
 				return err
 			}
-			rm.changed = true
+			if rm.changed == nil {
+				rm.changed = make(map[string]bool)
+			}
+			rm.changed[device] = true
 			rm.cap.Reset()
 			return nil
 		}
@@ -82,23 +103,27 @@ func (rm *Remote) SetMode(w, h int) error {
 
 // RestoreMode stellt die in Windows eingestellte Auflösung wieder her.
 func (rm *Remote) RestoreMode() error {
-	md := rm.moder()
+	return rm.RestoreDisplay("")
+}
+
+func (rm *Remote) RestoreDisplay(device string) error {
+	rm.modeMu.Lock()
+	defer rm.modeMu.Unlock()
+	return rm.restoreLocked(device)
+}
+
+func (rm *Remote) restoreLocked(device string) error {
+	md := rm.moder(device)
 	if md == nil {
 		return ErrNoModes
 	}
-	rm.modeMu.Lock()
-	defer rm.modeMu.Unlock()
-	return rm.restoreLocked()
-}
-
-func (rm *Remote) restoreLocked() error {
-	if !rm.changed {
+	if !rm.changed[device] {
 		return nil
 	}
-	if err := rm.moder().RestoreMode(); err != nil {
+	if err := md.RestoreMode(); err != nil {
 		return err
 	}
-	rm.changed = false
+	delete(rm.changed, device)
 	rm.cap.Reset()
 	return nil
 }
@@ -115,8 +140,8 @@ func (rm *Remote) inputEnd() {
 	defer rm.modeMu.Unlock()
 	if rm.inputs--; rm.inputs <= 0 {
 		rm.inputs = 0
-		if rm.moder() != nil {
-			_ = rm.restoreLocked()
+		for device := range rm.changed {
+			_ = rm.restoreLocked(device)
 		}
 	}
 }

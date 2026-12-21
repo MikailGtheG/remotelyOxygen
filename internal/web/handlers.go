@@ -190,7 +190,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 		feat["displayAvailable"] = s.remote.Available()
 		feat["modes"] = s.remote.CanChangeMode()
 	}
-	writeJSON(w, map[string]any{"name": sess.Name, "source": sess.Source, "role": sess.Role, "csrf": sess.CSRF,
+	writeJSON(w, map[string]any{"name": sess.Name, "source": sess.Source, "role": sess.Role, "csrf": sess.CSRF, "chatPeer": chatPeer(sess),
 		"version": s.o.Version, "features": feat})
 }
 
@@ -351,7 +351,7 @@ func (s *Server) handleModes(w http.ResponseWriter, r *http.Request, sess *auth.
 		http.Error(w, "Fernsteuerung nicht verfügbar", http.StatusNotFound)
 		return
 	}
-	cur, all, changed, err := s.remote.Modes()
+	cur, all, changed, err := s.remote.DisplayModes(r.URL.Query().Get("device"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotImplemented)
 		return
@@ -369,6 +369,7 @@ func (s *Server) handleSetMode(w http.ResponseWriter, r *http.Request, sess *aut
 	var req struct {
 		W, H    int
 		Restore bool
+		Device  string
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256))
 	if dec.Decode(&req) != nil {
@@ -378,15 +379,16 @@ func (s *Server) handleSetMode(w http.ResponseWriter, r *http.Request, sess *aut
 	var err error
 	detail := map[string]string{"restore": "true"}
 	if req.Restore {
-		err = s.remote.RestoreMode()
+		err = s.remote.RestoreDisplay(req.Device)
 	} else {
-		err = s.remote.SetMode(req.W, req.H)
+		err = s.remote.SetDisplayMode(req.Device, req.W, req.H)
 		detail = map[string]string{"mode": strconv.Itoa(req.W) + "x" + strconv.Itoa(req.H)}
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	detail["device"] = req.Device
 	s.o.Audit.Write("remote.mode", sess.Name, clientIP(r), detail)
 	ok(w)
 }

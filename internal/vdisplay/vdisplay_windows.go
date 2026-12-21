@@ -43,7 +43,7 @@ const (
 	dicdGenerateID    = 1
 	installFlagForce  = 1
 	dnHasProblem      = 0x400
-	cmProbDisabled    = 0x16
+	dnStarted         = 0x8
 )
 
 type devInfoData struct {
@@ -137,7 +137,7 @@ func Query() State {
 		st.Installed = true
 		var status, problem uint32
 		if r, _, _ := procGetDevNodeStatus.Call(uintptr(unsafe.Pointer(&status)), uintptr(unsafe.Pointer(&problem)), uintptr(d.DevInst), 0); r == 0 {
-			if status&dnHasProblem == 0 || problem != cmProbDisabled {
+			if status&dnStarted != 0 && status&dnHasProblem == 0 && problem == 0 {
 				st.Enabled = true
 			}
 		}

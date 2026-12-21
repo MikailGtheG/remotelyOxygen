@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -32,7 +34,7 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request, sess *au
 		http.Error(w, "Ungültige Anfrage", http.StatusBadRequest)
 		return
 	}
-	m, err := s.chat.SendRemote(sess.Name, req.Text)
+	m, err := s.sendPeer(sess, r, req.Text)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -97,4 +99,24 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request, sess *auth
 			}
 		}
 	}
+}
+
+// chatPeer ist eine öffentliche Kennung. Weder Cookie noch CSRF-Wert verlassen die Sitzung.
+func chatPeer(sess *auth.Session) string {
+	sum := sha256.Sum256([]byte("oxygen/chat/" + sess.ID))
+	return hex.EncodeToString(sum[:12])
+}
+
+func (s *Server) sendPeer(sess *auth.Session, r *http.Request, text string) (chat.Msg, error) {
+	v := s.viewerFor(sess, r)
+	peer := chatPeer(sess)
+	// Der Helfer meldet Anzeigenamen, keine geprüften Anmeldedaten.
+	label := sess.Name
+	if v.ClientUser != "" {
+		label = v.ClientUser
+	}
+	if v.ClientComputer != "" {
+		label += " · " + v.ClientComputer
+	}
+	return s.chat.SendPeer("#"+peer[:6]+" · "+label, text, peer)
 }

@@ -27,6 +27,7 @@ type Moder interface {
 // Monitor: ein Bildschirm innerhalb des aufgenommenen virtuellen Desktops (X/Y relativ zu dessen linker oberer Ecke).
 type Monitor struct {
 	Name    string `json:"name"`
+	Device  string `json:"device,omitempty"`
 	X       int    `json:"x"`
 	Y       int    `json:"y"`
 	W       int    `json:"w"`

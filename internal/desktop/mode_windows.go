@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"fmt"
+	"syscall"
 	"unsafe"
 )
 
@@ -64,21 +65,51 @@ const (
 	dispChangeSuccess   = 0
 )
 
-func enumMode(i uint32) (devMode, bool) {
-	var dm devMode
-	dm.Size = uint16(unsafe.Sizeof(dm))
-	r, _, _ := procEnumDisplaySettingsW.Call(0, uintptr(i), uintptr(unsafe.Pointer(&dm)))
-	return dm, r != 0
+type displayMode struct {
+	*winDesktop
+	device *uint16
+}
+
+// Display liefert nur aktuell von Windows aufgezählte Anzeigen.
+func (d *winDesktop) Display(name string) Moder {
+	for _, m := range d.Monitors() {
+		if m.Device == name && name != "" {
+			ptr, err := syscall.UTF16PtrFromString(name)
+			if err == nil {
+				return &displayMode{d, ptr}
+			}
+		}
+	}
+	return nil
 }
 
 func (d *winDesktop) Modes() (Mode, []Mode, error) {
-	cur, ok := enumMode(enumCurrentSettings)
+	return (&displayMode{d, nil}).Modes()
+}
+
+func (d *winDesktop) SetMode(m Mode) error {
+	return (&displayMode{d, nil}).SetMode(m)
+}
+
+func (d *winDesktop) RestoreMode() error {
+	return (&displayMode{d, nil}).RestoreMode()
+}
+
+func (d *displayMode) enumMode(i uint32) (devMode, bool) {
+	var dm devMode
+	dm.Size = uint16(unsafe.Sizeof(dm))
+	r, _, _ := procEnumDisplaySettingsW.Call(uintptr(unsafe.Pointer(d.device)), uintptr(i), uintptr(unsafe.Pointer(&dm)))
+	return dm, r != 0
+}
+
+func (d *displayMode) Modes() (Mode, []Mode, error) {
+	cur, ok := d.enumMode(enumCurrentSettings)
 	if !ok {
 		return Mode{}, nil, fmt.Errorf("aktuelle Auflösung nicht lesbar")
 	}
 	var all []Mode
 	for i := uint32(0); i < 4096; i++ {
-		dm, ok := enumMode(i)
+		dm, ok := d.enumMode(i)
 		if !ok {
 			break
 		}
@@ -90,8 +121,8 @@ func (d *winDesktop) Modes() (Mode, []Mode, error) {
 	return Mode{W: int(cur.PelsWidth), H: int(cur.PelsHeight), Hz: int(cur.DisplayFrequency)}, all, nil
 }
 
-func (d *winDesktop) SetMode(m Mode) error {
-	cur, ok := enumMode(enumCurrentSettings)
+func (d *displayMode) SetMode(m Mode) error {
+	cur, ok := d.enumMode(enumCurrentSettings)
 	if !ok {
 		return fmt.Errorf("aktuelle Auflösung nicht lesbar")
 	}
@@ -103,11 +134,15 @@ func (d *winDesktop) SetMode(m Mode) error {
 		dm.Fields |= dmDisplayFrequency
 	}
 	// Erst prüfen, dann umschalten: ein abgelehnter Modus lässt den Bildschirm unverändert
-	if r, _, _ := procChangeDisplaySettingsEx.Call(0, uintptr(unsafe.Pointer(&dm)), 0, cdsTest, 0); int32(r) != dispChangeSuccess {
+	if r, _, _ := procChangeDisplaySettingsEx.Call(uintptr(unsafe.Pointer(d.device)), uintptr(unsafe.Pointer(&dm)), 0, cdsTest, 0); int32(r) != dispChangeSuccess {
 		return fmt.Errorf("Auflösung %d×%d abgelehnt (Code %d)", m.W, m.H, int32(r))
 	}
-	if r, _, _ := procChangeDisplaySettingsEx.Call(0, uintptr(unsafe.Pointer(&dm)), 0, 0, 0); int32(r) != dispChangeSuccess {
+	if r, _, _ := procChangeDisplaySettingsEx.Call(uintptr(unsafe.Pointer(d.device)), uintptr(unsafe.Pointer(&dm)), 0, 0, 0); int32(r) != dispChangeSuccess {
 		return fmt.Errorf("Auflösung %d×%d nicht gesetzt (Code %d)", m.W, m.H, int32(r))
+	}
+	if actual, ok := d.enumMode(enumCurrentSettings); !ok || int(actual.PelsWidth) != m.W || int(actual.PelsHeight) != m.H {
+		_ = d.RestoreMode()
+		return fmt.Errorf("Windows hat die angeforderte Auflösung nicht übernommen")
 	}
 	d.mu.Lock()
 	d.geometry()
@@ -115,8 +150,8 @@ func (d *winDesktop) SetMode(m Mode) error {
 	return nil
 }
 
-func (d *winDesktop) RestoreMode() error {
-	if r, _, _ := procChangeDisplaySettingsEx.Call(0, 0, 0, 0, 0); int32(r) != dispChangeSuccess {
+func (d *displayMode) RestoreMode() error {
+	if r, _, _ := procChangeDisplaySettingsEx.Call(uintptr(unsafe.Pointer(d.device)), 0, 0, 0, 0); int32(r) != dispChangeSuccess {
 		return fmt.Errorf("Auflösung nicht wiederhergestellt (Code %d)", int32(r))
 	}
 	d.mu.Lock()

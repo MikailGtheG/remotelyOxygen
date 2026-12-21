@@ -126,3 +126,31 @@ func TestStrokesPeersUndo(t *testing.T) {
 	}
 }
 func (d *modeDesk) Unicode(rune) {}
+
+type dualDesk struct {
+	modeDesk
+	second modeDesk
+}
+
+func (d *dualDesk) Display(name string) desktop.Moder {
+	if name == "zweiter" {
+		return &d.second
+	}
+	return nil
+}
+
+func TestIndependentDisplays(t *testing.T) {
+	d := &dualDesk{}
+	rm := New(d)
+	rm.inputStart()
+	if err := rm.SetDisplayMode("unbekannt", 1280, 720); err == nil {
+		t.Fatal("Unbekannte Anzeige akzeptiert")
+	}
+	if err := rm.SetDisplayMode("zweiter", 1280, 720); err != nil || d.sets != 0 || d.second.cur.W != 1280 {
+		t.Fatalf("Zweiter Bildschirm: %v", err)
+	}
+	rm.inputEnd()
+	if d.second.cur != d.second.orig {
+		t.Fatal("Zweiter Bildschirm nicht zurückgesetzt")
+	}
+}

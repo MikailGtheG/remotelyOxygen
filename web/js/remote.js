@@ -84,8 +84,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const scaleBtn = scaleMenu.firstChild;
 
   const keysMenu = menuBtn('keys', 'Tastenkombinationen', () => [
-    ['Strg+Alt+Entf', '{CAD}'], ['Alt+Tab', '%{TAB}'], ['Windows-Taste (Start)', '^{ESC}'], ['Windows+R (Ausführen)', '#r'],
-    ['Windows+E (Explorer)', '#e'], ['Windows+L (Sperren)', '#l'], ['Strg+Umschalt+Esc (Task-Manager)', '^+{ESC}'], ['Alt+F4', '%{F4}'],
+    ['Strg+Alt+Entf', '{CAD}'], ['Alt+Tab', '%{TAB}'], ['Windows-Taste (Start)', '{WIN}'], ['Windows+R (Ausführen)', '#r'],
+    ['Windows+D (Desktop)', '#d'], ['Strg+Esc (Start)', '^{ESC}'], ['Windows+E (Explorer)', '#e'], ['Windows+L (Sperren)', '#l'], ['Strg+Umschalt+Esc (Task-Manager)', '^+{ESC}'], ['Alt+F4', '%{F4}'],
   ].map(([l, k]) => h('button', { class: 'mi', onclick: () => { closeMenus(); special(k); } }, l)));
 
   const optMenu = menuBtn('options', 'Optionen', () => {
@@ -112,7 +112,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
   // Bildschirmauflösung des Rechners (wie RA): gilt bis zum Ende der letzten Fernsteuerung
   function resolutionField() {
     const sel = h('select', { disabled: true, 'aria-label': 'Bildschirmauflösung' }, h('option', {}, 'wird geladen …'));
-    api('/api/remote/modes').then((r) => {
+    const target = monitors[mon] || monitors.find((m) => m.primary);
+    const device = target?.device || '';
+    api('/api/remote/modes?device=' + encodeURIComponent(device)).then((r) => {
       const cur = r.current.w + ' × ' + r.current.h;
       sel.replaceChildren(
         h('option', { value: 'restore' }, r.changed ? 'Zurücksetzen (Windows)' : 'Windows (' + cur + ')'),
@@ -125,7 +127,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
       const json = v === 'restore' ? { restore: true } : { w: Number(v.split('x')[0]), h: Number(v.split('x')[1]) };
       sel.disabled = true;
       try {
-        await api('/api/remote/mode', { method: 'POST', json });
+        await api('/api/remote/mode', { method: 'POST', json: { ...json, device } });
         const m = await api('/api/me');
         if (m.features && m.features.screens) screens = m.features.screens;
         toast(v === 'restore' ? 'Auflösung aus den Windows-Einstellungen wiederhergestellt' : 'Auflösung ' + json.w + ' × ' + json.h + ' eingestellt – wird nach der Fernsteuerung zurückgesetzt');
@@ -133,7 +135,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
         startStream();
       } catch (e) { handleError(e); sel.disabled = false; }
     });
-    return h('label', { title: 'Gilt bis zum Ende der letzten Fernsteuerung, dann stellt der Agent die Windows-Einstellung wieder her' }, 'Auflösung', sel);
+    return h('label', { title: 'Gilt bis zum Ende der letzten Fernsteuerung, dann stellt der Agent die Windows-Einstellung wieder her' }, target ? 'Auflösung · ' + target.name : 'Auflösung (Hauptbildschirm)', sel);
   }
 
   // Zwischenablage (nur mit Bedienrechten): Text zwischen diesem Gerät und dem Rechner austauschen
@@ -237,7 +239,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
   try { mon = Number(localStorage.getItem(monKey) ?? -1); } catch (_) { mon = -1; }
   const monLabel = (m, i) => (m.primary ? 'Hauptbildschirm' : 'Monitor ' + (i + 1)) + (m.name ? ' – ' + m.name : '');
   function setMonitors(list) {
-    const before = JSON.stringify(monitors.map((m) => [m.x, m.y, m.w, m.h]));
+    const before = JSON.stringify(monitors.map((m) => [m.device, m.x, m.y, m.w, m.h]));
     monitors = list;
     if (list.length) { // Gesamtgröße folgt den Monitoren (z. B. nach dem Zuschalten des virtuellen Monitors)
       screens = { ...screens, w: Math.max(...list.map((m) => m.x + m.w)), h: Math.max(...list.map((m) => m.y + m.h)) };
@@ -245,7 +247,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     if (mon >= monitors.length || monitors.length < 2) selectMonitor(-1, false);
     monMenu.classList.toggle('hidden', monitors.length < 2 && me.role !== 'admin');
     monTitle();
-    if (JSON.stringify(monitors.map((m) => [m.x, m.y, m.w, m.h])) !== before) { layout(); startStream(); }
+    if (JSON.stringify(monitors.map((m) => [m.device, m.x, m.y, m.w, m.h])) !== before) { layout(); startStream(); }
     if (openMenu && openMenu.classList.contains('mons')) openMenu.replaceChildren(...monitorItems());
   }
   function monTitle() { monBtn.title = mon >= 0 && monitors[mon] ? 'Monitore – gezeigt: ' + monLabel(monitors[mon], mon) : 'Monitore'; }
@@ -285,7 +287,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
         opt('off', 'Aus', 'kein zusätzlicher Monitor', cur === 'auto'),
         opt('session', 'Für diese Sitzung', 'unsichtbar am Ort, danach wieder aus'),
         opt('always', 'Dauerhaft', 'bleibt auch nach der Fernsteuerung'),
-        h('p', { class: 'vnote' }, 'Der Hinweis „Fernzugriff aktiv“ bleibt am Hauptbildschirm sichtbar.')].filter(Boolean));
+        h('p', { class: 'vnote' }, 'Der Fernzugriff wird am Hauptbildschirm und im Infobereich angezeigt.')].filter(Boolean));
     };
     if (vstate) render();
     api('/api/remote/virtual').then((r) => { vstate = r.virtual; render(); }).catch(() => { vstate = { installed: false }; render(); });
@@ -296,15 +298,23 @@ export function remoteView(main, me, { monitor = false } = {}) {
     try {
       const r = await api('/api/remote/virtual', { method: 'POST', json: { mode } });
       vstate = r.virtual;
-      toast(mode === 'off' ? 'Virtueller Monitor ausgeschaltet' : 'Virtueller Monitor eingeschaltet – er erscheint gleich in der Liste');
+      let confirmed = false;
       // Windows braucht einen Moment, bis der Monitor da ist: einige Male nachfragen und ihn dann zeigen
       const want = mode !== 'off';
       for (let i = 0; i < 10 && alive; i++) {
         await new Promise((res) => setTimeout(res, 700));
         const list = (await api('/api/remote/virtual')).monitors || [];
         const vi = list.findIndex((m) => m.virtual);
-        if ((vi >= 0) === want) { setMonitors(list); if (want) selectMonitor(vi); break; }
+        if ((vi >= 0) === want) {
+          setMonitors(list);
+          if (want) selectMonitor(vi);
+          confirmed = true;
+          break;
+        }
       }
+      if (!alive) return;
+      if (!confirmed) throw new Error('Windows hat die Änderung der Monitorliste nicht bestätigt.');
+      toast(want ? 'Virtueller Monitor bereit' : 'Virtueller Monitor ausgeschaltet');
       if (openMenu && openMenu.classList.contains('mons')) openMenu.replaceChildren(...monitorItems());
     } catch (e) { handleError(e); }
   }
@@ -467,7 +477,12 @@ export function remoteView(main, me, { monitor = false } = {}) {
   });
 
   function wsSend(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
-  function special(keys) { wsSend({ t: 'sk', s: keys }); img.focus(); }
+  function special(keys) {
+    if (!ws || ws.readyState !== 1) { toast('Keine Verbindung zur Fernsteuerung', true); return; }
+    img.focus();
+    wsSend({ t: 'rel' });
+    wsSend({ t: 'sk', s: keys });
+  }
   function connectWs() {
     ws = new WebSocket(wsUrl('/api/remote/input' + (admin ? '' : '?view=1')));
     ws.onopen = () => { wsOk = true; done(1); if (mon >= 0) wsSend({ t: 'mon', i: mon }); };

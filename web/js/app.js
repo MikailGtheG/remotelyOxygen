@@ -13,6 +13,11 @@ import { securityViews } from './views/security.js';
 import { stateTag } from './ui.js';
 import { startChat, stopChat } from './chat.js';
 
+if (!window.fetch || !window.WebSocket || !window.Promise || !window.AbortController ||
+    !window.TextDecoder || !Element.prototype.replaceChildren) {
+  throw new Error('Nicht unterstützter Browser');
+}
+document.getElementById('browser-check')?.remove();
 applyTheme();
 
 const $ = (id) => document.getElementById(id);

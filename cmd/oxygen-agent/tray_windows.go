@@ -64,8 +64,8 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 	}
 	defer call("DestroyWindow").Call(hwnd)
 	area := workArea(u)
-	chatWin := newChatWin(ws.Chat(), hwnd, area.right, area.bottom)
 	icon, release := trayicon.Agent.Load()
+	chatWin := newChatWin(ws.Chat(), hwnd, icon, area.right, area.bottom)
 	defer release()
 	banner := accessBanner{user: u, gdi: syscall.NewLazyDLL("gdi32.dll"), hwnd: hwnd, icon: icon}
 	banner.init()
@@ -89,6 +89,7 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 	taskbar, _, _ := call("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
 	var original uintptr
 	var restart bool
+	var dismissed, current string
 	refresh := func() {
 		names := ws.RemoteUsers()
 		label := ""
@@ -97,6 +98,13 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 		}
 		if len(names) == 0 && !installed {
 			label = status
+		}
+		current = strings.Join(ws.RemotePeers(), "\n")
+		if dismissed != current || len(names) == 0 {
+			dismissed = ""
+		}
+		if dismissed != "" && installed {
+			label = ""
 		}
 		banner.update(label)
 	}
@@ -174,6 +182,11 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 		r, _, _ := call("GetMessageW").Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		if int32(r) <= 0 {
 			break
+		}
+		if msg.window == banner.button && banner.button != 0 && msg.id == 0x202 && installed {
+			dismissed = current
+			banner.update("")
+			continue
 		}
 		if chatWin != nil && chatWin.dialogMessage(unsafe.Pointer(&msg)) {
 			continue
