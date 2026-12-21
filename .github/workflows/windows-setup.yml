@@ -193,7 +193,7 @@ jobs:
           Get-Content $ini
           if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\vdd.log" -Tail 40; throw "Setup: $($p.ExitCode)" }
           $dev = Get-CimInstance Win32_PnPEntity | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }
-          $dev | Format-List FriendlyName, Status, Problem, InstanceId
+          $dev | Format-List Name, Status, ConfigManagerErrorCode, PNPDeviceID
           if (!$dev) {
             Get-Content "$env:windir\INF\setupapi.dev.log" -Tail 160 | Select-String '!!!|MttVDD|Error|Exit status'
             throw 'Gerät nicht angelegt'
@@ -204,10 +204,15 @@ jobs:
           if ((Get-ItemProperty 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver').VDDPATH -ne "$app\vdd") { throw 'VDDPATH falsch' }
           $pub = Get-ChildItem Cert:\LocalMachine\TrustedPublisher | Where-Object Subject -match 'SignPath'
           if ($pub) { throw 'Zertifikat blieb vertrauenswürdig' }
+          Stop-Service remotelyOxygen -ErrorAction Stop
+          $env:OXY_TEST_VDD = '1'
+          go test -count=1 -timeout 60s -v -run '^TestInstalledVirtualDisplay$' ./cmd/oxygen-agent
+          $displayResult = $LASTEXITCODE
           $proc = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           Start-Sleep 2
           if (Get-CimInstance Win32_PnPEntity | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) { throw 'Gerät nicht entfernt' }
           if (Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -like '*\mttvdd.inf' }) { throw 'Treiberpaket nicht entfernt' }
+          if ($displayResult) { throw 'Aktiver Zusatzmonitor oder Auflösungswechsel fehlgeschlagen' }
       - uses: actions/upload-artifact@v4
         with:
           name: remotelyOxygen-Windows-Setup-Test
