@@ -333,7 +333,7 @@ var extendedVK = map[uint16]bool{
 	0xA3: true, 0xA5: true,
 }
 
-func (d *winDesktop) Key(vk uint16, down bool) {
+func virtualKey(vk uint16, down bool) input {
 	sc, _, _ := procMapVirtualKeyW.Call(uintptr(vk), 0) // MAPVK_VK_TO_VSC
 	var f uint32
 	if extendedVK[vk] {
@@ -342,7 +342,35 @@ func (d *winDesktop) Key(vk uint16, down bool) {
 	if !down {
 		f |= keyUp
 	}
-	sendInputs([]input{keyIn(keybdInput{Vk: vk, Scan: uint16(sc), Flags: f})})
+	return keyIn(keybdInput{Vk: vk, Scan: uint16(sc), Flags: f})
+}
+
+func (d *winDesktop) Key(vk uint16, down bool) {
+	sendInputs([]input{virtualKey(vk, down)})
+}
+
+// Shortcut übergibt den gesamten Tastengriff ohne dazwischenliegende Eingaben an Windows.
+func (d *winDesktop) Shortcut(actions []KeyAction) error {
+	if len(actions) == 0 {
+		return nil
+	}
+	events := make([]input, 0, len(actions))
+	for _, a := range actions {
+		if a.CAD || a.Rune != 0 {
+			return RunKeys(d, actions)
+		}
+		events = append(events, virtualKey(a.VK, a.Down))
+	}
+	n, _, _ := procSendInput.Call(uintptr(len(events)), uintptr(unsafe.Pointer(&events[0])), unsafe.Sizeof(input{}))
+	if int(n) != len(events) {
+		for i := int(n) - 1; i >= 0; i-- {
+			if actions[i].Down {
+				d.Key(actions[i].VK, false)
+			}
+		}
+		return errors.New("Windows hat die Tastenkombination abgelehnt. Bitte Desktop und Berechtigungen prüfen")
+	}
+	return nil
 }
 
 func (d *winDesktop) KeyScan(sc uint16, ext bool, down bool) {

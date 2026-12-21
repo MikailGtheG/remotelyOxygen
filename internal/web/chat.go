@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
 	"github.com/MikailGtheG/remotelyOxygen/internal/chat"
+	"github.com/MikailGtheG/remotelyOxygen/internal/config"
 	"github.com/MikailGtheG/remotelyOxygen/internal/wsock"
 )
 
@@ -19,7 +22,7 @@ func (s *Server) Chat() *chat.Hub { return s.chat }
 // GET /api/chat?since=ID – Verlauf ab einer Nachricht.
 func (s *Server) handleChatGet(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-	writeJSON(w, s.chat.Since(since))
+	writeJSON(w, s.chatSince(sess, since))
 }
 
 // POST /api/chat {"text":"…"} – Nachricht an den Benutzer am Rechner.
@@ -32,7 +35,7 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request, sess *au
 		http.Error(w, "Ungültige Anfrage", http.StatusBadRequest)
 		return
 	}
-	m, err := s.chat.SendRemote(sess.Name, req.Text)
+	m, err := s.sendPeer(sess, r, req.Text)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -69,7 +72,7 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request, sess *auth
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
 	send := func() bool {
-		st := s.chat.Since(since)
+		st := s.chatSince(sess, since)
 		if len(st.Msgs) == 0 && st.ReadLocal == lastRead && st.LocalUser == lastUser && st.Window == lastWin {
 			return true
 		}
@@ -97,4 +100,38 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request, sess *auth
 			}
 		}
 	}
+}
+
+// chatPeer ist eine öffentliche Kennung. Weder Cookie noch CSRF-Wert verlassen die Sitzung.
+func chatPeer(sess *auth.Session) string {
+	sum := sha256.Sum256([]byte("oxygen/chat/" + sess.ID))
+	return hex.EncodeToString(sum[:12])
+}
+
+func (s *Server) sendPeer(sess *auth.Session, r *http.Request, text string) (chat.Msg, error) {
+	v := s.viewerFor(sess, r)
+	peer := chatPeer(sess)
+	// Der Helfer meldet Anzeigenamen, keine geprüften Anmeldedaten.
+	label := sess.Name
+	if v.ClientUser != "" {
+		label = v.ClientUser
+	}
+	if v.ClientComputer != "" {
+		label += " · " + v.ClientComputer
+	}
+	return s.chat.SendPeer("#"+peer[:6]+" · "+label, text, peer)
+}
+
+// Die Helper-Angaben anderer Teilnehmer bleiben wie in der Legende Admins vorbehalten.
+func (s *Server) chatSince(sess *auth.Session, since int64) chat.State {
+	st := s.chat.Since(since)
+	if sess.Role != config.RoleAdmin {
+		me := chatPeer(sess)
+		for i, m := range st.Msgs {
+			if m.Side == chat.Remote && len(m.Peer) >= 6 && m.Peer != me {
+				st.Msgs[i].From = "Teilnehmer #" + m.Peer[:6]
+			}
+		}
+	}
+	return st
 }

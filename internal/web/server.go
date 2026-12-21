@@ -110,11 +110,11 @@ func New(o Options) *Server {
 	s.chat = chat.New()
 	// Alte Schnittstelle „Nachricht an den Benutzer“ landet ebenfalls im Chat
 	s.admin.SendMessage = func(r *http.Request, text string) error {
-		from := ""
 		if sess := s.sessions.FromRequest(r); sess != nil {
-			from = sess.Name
+			_, err := s.sendPeer(sess, r, text)
+			return err
 		}
-		_, err := s.chat.SendRemote(from, text)
+		_, err := s.chat.SendRemote("", text)
 		return err
 	}
 	s.files = &files.Handler{MaxUpload: int64(o.Cfg.UploadMaxMB) << 20, Audit: s.auditReq}

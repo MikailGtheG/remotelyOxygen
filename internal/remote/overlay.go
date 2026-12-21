@@ -34,6 +34,7 @@ type Annotation struct {
 // Viewer beschreibt, wer von wo zugreift (für die Legende). Client* meldet der Oxygen-Helfer auf dem
 // zugreifenden PC; das ist eine Selbstauskunft und wird im Browser auch so gekennzeichnet.
 type Viewer struct {
+	ChatPeer       string    `json:"chatPeer,omitempty"`
 	Name           string    `json:"name"`
 	IP             string    `json:"ip,omitempty"`
 	Host           string    `json:"host,omitempty"`
@@ -168,7 +169,7 @@ func (b *board) peers(viewer string, details bool) []Peer {
 		if details {
 			p.Viewer = b.info[id]
 		} else {
-			p.Viewer = Viewer{Name: p.Name}
+			p.Viewer = Viewer{Name: p.Name, ChatPeer: b.info[id].ChatPeer}
 		}
 		out = append(out, p)
 	}

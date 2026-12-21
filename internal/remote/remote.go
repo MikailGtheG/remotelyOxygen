@@ -25,8 +25,8 @@ type Remote struct {
 	inMu  sync.Mutex // Eingaben mehrerer Viewer nacheinander ausführen
 
 	modeMu  sync.Mutex
-	inputs  int  // offene Eingabe-Verbindungen
-	changed bool // Auflösung wurde in dieser Sitzung geändert
+	inputs  int             // offene Eingabe-Verbindungen
+	changed map[string]bool // temporär umgestellte Anzeigegeräte
 
 	virt virtualState // virtueller Monitor
 }
@@ -272,11 +272,21 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 				_ = desktop.RunKeys(rm.d, acts)
 			}
 		case "sk":
-			if acts, err := desktop.ParseKeys(m.S, true); err == nil {
-				if err := desktop.RunKeys(rm.d, acts); err != nil {
-					b, _ := json.Marshal(map[string]string{"t": "err", "s": err.Error()})
-					_ = ws.WriteText(string(b))
+			acts, err := desktop.ParseKeys(m.S, true)
+			if err == nil {
+				if d, ok := rm.d.(interface {
+					Shortcut([]desktop.KeyAction) error
+				}); ok {
+					err = d.Shortcut(acts)
+				} else {
+					err = desktop.RunKeys(rm.d, acts)
 				}
+			}
+			if err != nil {
+				b, _ := json.Marshal(map[string]string{"t": "err", "s": err.Error()})
+				rm.inMu.Unlock()
+				_ = ws.WriteText(string(b))
+				continue
 			}
 		}
 		rm.inMu.Unlock()

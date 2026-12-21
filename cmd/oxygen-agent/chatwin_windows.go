@@ -43,7 +43,7 @@ var (
 	procIsDialogMessage  = cu32.NewProc("IsDialogMessageW")
 	procFlashWindowEx    = cu32.NewProc("FlashWindowEx")
 	procLoadCursor       = cu32.NewProc("LoadCursorW")
-	procLoadIcon         = cu32.NewProc("LoadIconW")
+	procSetTextColor     = cg32.NewProc("SetTextColor")
 	procGetDpiForSystem  = cu32.NewProc("GetDpiForSystem")
 	procGetSysColorBrush = cu32.NewProc("GetSysColorBrush")
 	procGetModuleHandle  = ck32.NewProc("GetModuleHandleW")
@@ -79,7 +79,7 @@ type chatWin struct {
 	hub                     *chat.Hub
 	notify                  uintptr // Statusfenster des Infobereichs (empfängt WM_APP-Meldungen)
 	hwnd, hist, input, send uintptr
-	font                    uintptr
+	font, heading, bold     uintptr
 	shown                   int64 // zuletzt angezeigte Nachricht
 	scale                   float64
 }
@@ -90,7 +90,7 @@ func sendMsg(h uintptr, msg uint32, w, l uintptr) uintptr {
 }
 
 // newChatWin legt das (noch unsichtbare) Fenster an und verbindet es mit dem Chat.
-func newChatWin(hub *chat.Hub, notify uintptr, right, bottom int32) *chatWin {
+func newChatWin(hub *chat.Hub, notify, icon uintptr, right, bottom int32) *chatWin {
 	c := &chatWin{hub: hub, notify: notify, scale: 1}
 	if dpi, _, _ := procGetDpiForSystem.Call(); dpi >= 96 {
 		c.scale = float64(dpi) / 96
@@ -98,29 +98,36 @@ func newChatWin(hub *chat.Hub, notify uintptr, right, bottom int32) *chatWin {
 	s := func(v int) int32 { return int32(float64(v) * c.scale) }
 	inst, _, _ := procGetModuleHandle.Call(0)
 	cursor, _, _ := procLoadCursor.Call(0, 32512)
-	icon, _, _ := procLoadIcon.Call(0, 32516) // IDI_INFORMATION
-	bg, _, _ := procGetSysColorBrush.Call(15) // COLOR_BTNFACE: wie ein Dialog
+	bg, _, _ := cg32.NewProc("CreateSolidBrush").Call(0xfaf8f7) // Oxygen Silber
 	cls := wide("remotelyOxygenChat")
 	wc := wndClassEx{proc: syscall.NewCallback(c.wndProc), instance: inst, icon: icon, cursor: cursor, background: bg, className: cls, iconSm: icon}
 	wc.size = uint32(unsafe.Sizeof(wc))
 	procRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc)))
-	w, h := s(400), s(460)
-	x, y := right-w-s(12), bottom-h-s(72) // über dem Hinweis „Fernzugriff aktiv“
-	c.hwnd, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(wide("Chat – remotelyOxygen"))),
+	w, h := s(424), s(488)
+	x, y := right-w-s(12), bottom-h-s(12)
+	c.hwnd, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(wide("remotelyOxygen   ·   Sitzungschat"))),
 		0x00CF0000, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, inst, 0) // WS_OVERLAPPEDWINDOW
 	if c.hwnd == 0 {
 		return nil
 	}
 	c.font, _, _ = procCreateFont.Call(uintptr(-s(15)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Segoe UI"))))
 	const child = 0x40000000 | 0x10000000 // WS_CHILD | WS_VISIBLE
-	c.hist, _, _ = procCreateWindowEx.Call(0x200, uintptr(unsafe.Pointer(wide("EDIT"))), 0,
+	c.bold, _, _ = procCreateFont.Call(uintptr(-s(18)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Segoe UI"))))
+	c.heading, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide("STATIC"))), uintptr(unsafe.Pointer(wide("Fernwartung   ·   Nachrichten"))),
+		child|0x200, 0, 0, 0, 0, c.hwnd, 12, inst, 0)
+	sendMsg(c.heading, 0x30, c.bold, 1)
+	c.hist, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide("EDIT"))), 0,
 		child|0x00200000|0x4|0x40|0x800, 0, 0, 0, 0, c.hwnd, 10, inst, 0) // WS_VSCROLL ES_MULTILINE ES_AUTOVSCROLL ES_READONLY
-	c.input, _, _ = procCreateWindowEx.Call(0x200, uintptr(unsafe.Pointer(wide("EDIT"))), 0,
+	c.input, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide("EDIT"))), 0,
 		child|0x00010000|0x80, 0, 0, 0, 0, c.hwnd, 11, inst, 0) // WS_TABSTOP ES_AUTOHSCROLL
 	c.send, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide("BUTTON"))), uintptr(unsafe.Pointer(wide("Senden"))),
 		child|0x00010000|0x1, 0, 0, 0, 0, c.hwnd, idChatSend, inst, 0) // WS_TABSTOP BS_DEFPUSHBUTTON
 	for _, ctl := range []uintptr{c.hist, c.input, c.send} {
 		sendMsg(ctl, 0x30, c.font, 1) // WM_SETFONT
+	}
+	for _, field := range []uintptr{c.hist, c.input} {
+		inset := uintptr(s(10))
+		sendMsg(field, 0xd3, 3, inset|inset<<16) // EM_SETMARGINS
 	}
 	sendMsg(c.input, 0xC5, chat.MaxText, 0)                                                        // EM_LIMITTEXT
 	sendMsg(c.input, 0x1501, 1, uintptr(unsafe.Pointer(wide("Antwort schreiben – Enter sendet")))) // EM_SETCUEBANNER
@@ -145,8 +152,10 @@ func (c *chatWin) layout() {
 	var r struct{ l, t, r, b int32 }
 	procGetClientRect.Call(c.hwnd, uintptr(unsafe.Pointer(&r)))
 	s := func(v int) int32 { return int32(float64(v) * c.scale) }
-	pad, gap, ih, bw := s(12), s(8), s(30), s(96)
-	procMoveWindow.Call(c.hist, uintptr(pad), uintptr(pad), uintptr(r.r-2*pad), uintptr(r.b-2*pad-gap-ih), 1)
+	pad, gap, ih, bw := s(16), s(12), s(36), s(104)
+	header := s(44)
+	procMoveWindow.Call(c.heading, uintptr(pad), 0, uintptr(r.r-2*pad), uintptr(header), 1)
+	procMoveWindow.Call(c.hist, uintptr(pad), uintptr(header), uintptr(r.r-2*pad), uintptr(r.b-pad-header-gap-ih), 1)
 	procMoveWindow.Call(c.input, uintptr(pad), uintptr(r.b-pad-ih), uintptr(r.r-2*pad-gap-bw), uintptr(ih), 1)
 	procMoveWindow.Call(c.send, uintptr(r.r-pad-bw), uintptr(r.b-pad-ih), uintptr(bw), uintptr(ih), 1)
 }
@@ -245,7 +254,15 @@ func (c *chatWin) wndProc(h, msg, w, l uintptr) uintptr {
 			return 0
 		}
 	case 0x0138: // WM_CTLCOLORSTATIC: Verlauf weiß wie ein Eingabefeld, obwohl schreibgeschützt
+		if l == c.heading {
+			procSetTextColor.Call(w, 0xc87800)
+			procSetBkColor.Call(w, 0xfaf8f7)
+			br, _, _ := cg32.NewProc("GetStockObject").Call(18) // DC_BRUSH
+			cg32.NewProc("SetDCBrushColor").Call(w, 0xfaf8f7)
+			return br
+		}
 		if l == c.hist {
+			procSetTextColor.Call(w, 0x241f1b)
 			procSetBkColor.Call(w, 0xFFFFFF)
 			br, _, _ := procGetSysColorBrush.Call(5) // COLOR_WINDOW
 			return br

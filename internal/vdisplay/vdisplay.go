@@ -18,6 +18,7 @@ const HardwareID = `Root\MttVDD`
 type State struct {
 	Installed bool   `json:"installed"`
 	Enabled   bool   `json:"enabled"`
+	Ready     bool   `json:"ready"`
 	Reason    string `json:"reason,omitempty"` // warum aktiv: "auto" (kein Monitor) oder "session"
 }
 

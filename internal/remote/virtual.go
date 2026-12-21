@@ -81,6 +81,7 @@ func (rm *Remote) VirtualState() vdisplay.State {
 	st := v.ctl.Query()
 	if st.Enabled {
 		st.Reason = v.reason
+		st.Ready = virtualReady(rm.Monitors())
 	}
 	return st
 }
@@ -101,10 +102,20 @@ func (rm *Remote) SetVirtual(mode string) error {
 			v.timer.Stop()
 			v.timer = nil
 		}
-		if !v.ctl.Query().Enabled {
+		started := !v.ctl.Query().Enabled
+		if started {
 			if err := v.ctl.SetEnabled(true); err != nil {
 				return err
 			}
+		}
+		// Ein gestartetes Gerät bedeutet noch keinen nutzbaren Desktop.
+		if err := rm.waitVirtual(); err != nil {
+			if started && !headless(rm.d) {
+				if stopErr := v.ctl.SetEnabled(false); stopErr != nil {
+					return errors.Join(err, stopErr)
+				}
+			}
+			return err
 		}
 		v.reason = mode
 	case "off":
@@ -225,4 +236,40 @@ func (rm *Remote) checkHeadless() {
 			rm.cap.Reset()
 		}
 	}
+}
+
+func (rm *Remote) waitVirtual() error {
+	// Nur den eigenen Treiber erweitern. Physische Ausgänge nie umschalten.
+	for attempt := 0; attempt < 32; attempt++ {
+		if rm.virt.ctl.Query().Enabled && virtualReady(rm.Monitors()) {
+			return nil
+		}
+		if attempt == 8 || attempt == 20 {
+			if d, ok := rm.d.(interface{ ExtendVirtual() }); ok {
+				d.ExtendVirtual()
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return errors.New("Windows hat keinen virtuellen Bildschirm bereitgestellt. Treiber und Anzeigeeinstellungen (Erweitern) prüfen")
+}
+
+// Geklonte oder leere Flächen sind kein eigener Bildschirm.
+func virtualReady(list []desktop.Monitor) bool {
+	for _, m := range list {
+		if !m.Virtual || m.W <= 0 || m.H <= 0 {
+			continue
+		}
+		separate := true
+		for _, other := range list {
+			if !other.Virtual && m.X < other.X+other.W && m.X+m.W > other.X && m.Y < other.Y+other.H && m.Y+m.H > other.Y {
+				separate = false
+				break
+			}
+		}
+		if separate {
+			return true
+		}
+	}
+	return false
 }

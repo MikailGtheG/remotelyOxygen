@@ -29,6 +29,7 @@ type Msg struct {
 	Side string    `json:"side"`
 	From string    `json:"from"`
 	Text string    `json:"text"`
+	Peer string    `json:"peer,omitempty"`
 }
 
 // State: was ein Client zum Anzeigen braucht.
@@ -90,14 +91,14 @@ func cleanName(s string) string {
 	return s
 }
 
-func (h *Hub) add(side, from, text string) (Msg, error) {
+func (h *Hub) add(side, from, text, peer string) (Msg, error) {
 	text, err := Clean(text)
 	if err != nil {
 		return Msg{}, err
 	}
 	from = cleanName(from)
 	h.mu.Lock()
-	m := Msg{ID: h.next, Time: h.now().UTC(), Side: side, From: from, Text: text}
+	m := Msg{ID: h.next, Time: h.now().UTC(), Side: side, From: from, Text: text, Peer: peer}
 	h.next++
 	h.msgs = append(h.msgs, m)
 	if len(h.msgs) > maxHistory {
@@ -120,7 +121,12 @@ func (h *Hub) OnRemote(f func()) {
 }
 
 // SendRemote: Nachricht eines Fernbedieners.
-func (h *Hub) SendRemote(from, text string) (Msg, error) { return h.add(Remote, from, text) }
+func (h *Hub) SendRemote(from, text string) (Msg, error) { return h.add(Remote, from, text, "") }
+
+// SendPeer ordnet die Nachricht einer öffentlichen Sitzungskennung zu.
+func (h *Hub) SendPeer(from, text, peer string) (Msg, error) {
+	return h.add(Remote, from, text, peer)
+}
 
 // SendLocal: Antwort des Benutzers am Rechner. Wer antwortet, hat alles davor gelesen.
 func (h *Hub) SendLocal(text string) (Msg, error) {
@@ -130,7 +136,7 @@ func (h *Hub) SendLocal(text string) (Msg, error) {
 	if user == "" {
 		user = "Benutzer am Rechner"
 	}
-	m, err := h.add(Local, user, text)
+	m, err := h.add(Local, user, text, "")
 	if err == nil {
 		h.MarkReadLocal(m.ID)
 	}
@@ -138,7 +144,7 @@ func (h *Hub) SendLocal(text string) (Msg, error) {
 }
 
 // Note: Hinweis ohne Absender (öffnet kein Fenster).
-func (h *Hub) Note(text string) { _, _ = h.add(System, "", text) }
+func (h *Hub) Note(text string) { _, _ = h.add(System, "", text, "") }
 
 // MarkReadLocal: Das Chatfenster vor Ort war bis zu dieser Nachricht sichtbar.
 func (h *Hub) MarkReadLocal(id int64) {

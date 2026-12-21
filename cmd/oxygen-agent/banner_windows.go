@@ -23,6 +23,7 @@ type accessBanner struct {
 	user, gdi  *syscall.LazyDLL
 	hwnd, icon uintptr
 	font       uintptr
+	button     uintptr
 	area       bannerRect
 	label      string
 }
@@ -30,12 +31,21 @@ type accessBanner struct {
 func (b *accessBanner) init() {
 	// LWA_ALPHA, darunterliegende Fenster bleiben durch WS_EX_TRANSPARENT bedienbar.
 	b.user.NewProc("SetLayeredWindowAttributes").Call(b.hwnd, 0, 222, 2)
+	// Nur das Schließen-Feld empfängt Klicks. Die übrige Fläche bleibt durchlässig.
+	b.button, _, _ = b.user.NewProc("CreateWindowExW").Call(0x08080088, uintptr(unsafe.Pointer(wide("STATIC"))),
+		uintptr(unsafe.Pointer(wide("×"))), 0x80000301, 0, 0, 0, 0, b.hwnd, 0, 0, 0)
+	if b.button != 0 {
+		b.user.NewProc("SetLayeredWindowAttributes").Call(b.button, 0, 235, 2)
+	}
 	height := int32(-15)
 	b.font, _, _ = b.gdi.NewProc("CreateFontW").Call(uintptr(height), 0, 0, 0, 600, 0, 0, 0,
 		1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Segoe UI"))))
 }
 
 func (b *accessBanner) close() {
+	if b.button != 0 {
+		b.user.NewProc("DestroyWindow").Call(b.button)
+	}
 	if b.font != 0 {
 		b.gdi.NewProc("DeleteObject").Call(b.font)
 	}
@@ -45,6 +55,9 @@ func (b *accessBanner) update(label string) {
 	if label == "" {
 		if b.label != "" {
 			b.user.NewProc("ShowWindow").Call(b.hwnd, 0)
+			if b.button != 0 {
+				b.user.NewProc("ShowWindow").Call(b.button, 0)
+			}
 			b.label = ""
 		}
 		return
@@ -66,7 +79,7 @@ func (b *accessBanner) update(label string) {
 		selectObject.Call(dc, old)
 		b.user.NewProc("ReleaseDC").Call(b.hwnd, dc)
 		if bounds.right > 0 {
-			width = min(width, bounds.right+56)
+			width = min(width, bounds.right+84)
 		}
 	}
 	x := area.left + (span-width)/2
@@ -79,6 +92,10 @@ func (b *accessBanner) update(label string) {
 	}
 	// HWND_TOPMOST, SWP_NOACTIVATE | SWP_SHOWWINDOW
 	b.user.NewProc("SetWindowPos").Call(b.hwnd, ^uintptr(0), uintptr(x), uintptr(area.top+8), uintptr(width), height, 0x50)
+	if b.button != 0 {
+		b.user.NewProc("SendMessageW").Call(b.button, 0x30, b.font, 1)
+		b.user.NewProc("SetWindowPos").Call(b.button, ^uintptr(0), uintptr(x+width-32), uintptr(area.top+14), 24, 24, 0x50)
+	}
 	b.user.NewProc("InvalidateRect").Call(b.hwnd, 0, 0)
 }
 
@@ -109,7 +126,7 @@ func (b *accessBanner) paint() {
 	}
 	b.gdi.NewProc("SetBkMode").Call(dc, 1)
 	b.gdi.NewProc("SetTextColor").Call(dc, 0xf3f3f3)
-	r.left, r.right = 40, r.right-12
+	r.left, r.right = 40, r.right-36
 	// Vertikal zentriert, einzeilig, & wörtlich, lange Kontolisten mit Auslassung.
 	b.user.NewProc("DrawTextW").Call(dc, uintptr(unsafe.Pointer(wide(b.label))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), 0x8824)
 }

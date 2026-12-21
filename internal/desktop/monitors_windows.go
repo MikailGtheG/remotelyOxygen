@@ -100,7 +100,7 @@ func (d *winDesktop) Monitors() []Monitor {
 				name = adapter
 			}
 		}
-		m.Name = name
+		m.Name, m.Device = name, dev
 		list = append(list, m)
 	}
 	// Reihenfolge wie in den Windows-Anzeigeeinstellungen: Hauptbildschirm zuerst, dann von links nach rechts
@@ -114,4 +114,31 @@ func (d *winDesktop) Monitors() []Monitor {
 		return list[i].Y < list[j].Y
 	})
 	return list
+}
+
+// ExtendVirtual hängt einen noch nicht aktiven MttVDD-Ausgang rechts an den Desktop.
+// Keine globale Topologieänderung und keine dauerhafte Änderung der Registrierung.
+func (d *winDesktop) ExtendVirtual() {
+	for _, a := range adapters() {
+		ad := a[0]
+		id := strings.ToLower(syscall.UTF16ToString(ad.ID[:]))
+		if ad.State&1 != 0 || !strings.Contains(id, "mttvdd") {
+			continue
+		}
+		display := displayMode{d, &ad.Name[0]}
+		dm, ok := display.enumMode(0xfffffffe) // ENUM_REGISTRY_SETTINGS
+		if !ok || dm.PelsWidth == 0 || dm.PelsHeight == 0 {
+			dm, ok = display.enumMode(0)
+		}
+		if !ok || dm.PelsWidth == 0 || dm.PelsHeight == 0 {
+			continue
+		}
+		dm.PositionX = int32(metric(smXVirtualScreen) + metric(smCXVirtualScreen))
+		dm.PositionY = 0
+		dm.Fields = 0x20 | dmPelsWidth | dmPelsHeight // DM_POSITION
+		if r, _, _ := procChangeDisplaySettingsEx.Call(uintptr(unsafe.Pointer(display.device)), uintptr(unsafe.Pointer(&dm)), 0, cdsTest, 0); int32(r) == dispChangeSuccess {
+			procChangeDisplaySettingsEx.Call(uintptr(unsafe.Pointer(display.device)), uintptr(unsafe.Pointer(&dm)), 0, 0, 0)
+		}
+		return
+	}
 }
