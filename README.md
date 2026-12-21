@@ -55,10 +55,10 @@ Downloads: [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) �
 
 ### Windows (grafischer Installer)
 
-Der Agent läuft im Hintergrund ohne Konsolenfenster (Ausgaben stehen in `C:\ProgramData\remotelyOxygen\agent.log`). Das Symbol im Infobereich öffnet per Klick ein Menü für Status, Neustart und Beenden. Solange jemand fernsteuert oder zusieht, zeigt ein halbtransparenter Hinweis oben mittig die Anzahl und die Kontonamen. Klicks gehen an die Anwendung darunter. Im Infobereich kennzeichnet ein blauer Monitor den Agenten und ein gelber Ordner den Oxygen-Helfer.
+Der Agent läuft im Hintergrund ohne Konsolenfenster (Ausgaben stehen in `C:\ProgramData\remotelyOxygen\agent.log`). Das Symbol im Infobereich öffnet per Klick ein Menü für Status, Neustart und Beenden. Solange jemand fernsteuert oder zusieht, zeigt ein halbtransparenter Hinweis oben mittig die Anzahl und die Kontonamen. Über × lässt sich der Hinweis bis zum nächsten Teilnehmerwechsel schließen. Die restliche Fläche lässt Klicks durch. Im Infobereich kennzeichnet ein blauer Monitor den Agenten und ein gelber Ordner den Oxygen-Helfer.
 
-1. Aus den [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) **remotelyOxygen-Setup.exe** laden und den SHA-256-Wert mit `remotelyOxygen-Setup.exe.sha256` vergleichen (`Get-FileHash .\remotelyOxygen-Setup.exe`). Das Setup enthält genau die Programme, die gegen das signierte `manifest.json` geprüft wurden. Eine Authenticode-Signatur hat es noch nicht, deshalb warnt SmartScreen beim ersten Start.
-2. Setup starten und die Administratorabfrage bestätigen. Es wählt automatisch x64 oder ARM64.
+1. Aus den [Releases](https://github.com/MikailGtheG/remotelyOxygen/releases) **remotelyOxygen-Setup.exe** laden und den SHA-256-Wert mit `remotelyOxygen-Setup.exe.sha256` vergleichen (`Get-FileHash .\remotelyOxygen-Setup.exe`). Die modernen Agenten und Helfer werden gegen das signierte `manifest.json` geprüft. Für den separat gebauten Legacy-Agenten liegen eigene Prüfsummen vor. Eine Authenticode-Signatur hat es noch nicht, deshalb warnt SmartScreen beim ersten Start.
+2. Setup starten und die Administratorabfrage bestätigen. Die gemeinsame EXE wählt unter Windows 10/11 x64 bzw. Windows 11 ARM64 das moderne Setup, auf XP und älteren x86/x64-Rechnern den [Legacy-Agenten](docs/LEGACY.md).
 3. Bei einer Neuinstallation oder Neukonfiguration ist die Anmeldung für alle Quelladressen erreichbar, soweit die Firewall es erlaubt. Bei Bedarf unter Sicherheit den IP-Filter setzen. Die Firewall-Option ist standardmäßig aus.
 4. **Verbindung** – HTTPS-Port wählen (Standard 16500) und Aufbewahrung des Audit-Protokolls festlegen. Bei Erstinstallation und Neukonfiguration sind Uploads unbegrenzt.
 5. Das Setup prüft vor dem Öffnen die lokale HTTPS-Verbindung: Der Agent muss genau mit dem konfigurierten Zertifikat antworten (Byte-Vergleich, funktioniert auch mit eigenem Zertifikat ohne `127.0.0.1` als Namen). Schlägt das fehl, endet das Setup mit Code 10 und nennt die Ursache. Startmenü und Desktop verwenden den gewählten Port. Auf der Abschlussseite stehen Adresse und SHA-256-Fingerabdruck des Zertifikats. Beim ersten Öffnen im Browser vergleichen, dann mit einem Konto der Gruppe **Administratoren** anmelden.
@@ -69,11 +69,11 @@ Was das Setup einrichtet:
 |---|---|
 | Programm | `C:\Program Files\remotelyOxygen\oxygen-agent.exe` |
 | Daten | `C:\ProgramData\remotelyOxygen` (Konfiguration, Zertifikat, Audit-Log) – nur SYSTEM, Administratoren und der installierende Benutzer, gesetzt bevor der Schlüssel entsteht |
-| Start | geplante Aufgabe `remotelyOxygen`: bei Anmeldung des Benutzers, höchste Rechte, Neustart bei Absturz. Darüber startet sich der Agent auch nach Updates neu. |
+| Start | Automatischer Dienst `remotelyOxygen` ab Systemstart. Er aktiviert die interaktiven Aufgaben für Agent und integrierten Helfer. HTTPS und Fernsteuerung stehen ab Anmeldung des eingerichteten Windows-Kontos bereit. Der Helfer läuft im Benutzerkontext. Die bisherige Agentenaufgabe bleibt für Updates erhalten. |
 | Firewall | nur auf Wunsch, nur für den Port, nur für `oxygen-agent.exe`, private und Domänennetze, alle Quelladressen |
 
 **Port oder Netz ändern:** Setup erneut starten und „neu festlegen“ wählen. Der laufende Agent wird beendet, Zertifikat und Anmelderegeln bleiben, danach startet er neu. „Beibehalten“ aktualisiert nur das Programm. Mit „Nur das Uploadlimit aufheben“ bleiben alle anderen Einstellungen erhalten.
-**Deinstallieren** (Windows-Einstellungen → Apps) entfernt Programm, Aufgabe und Firewall-Regel. Die Daten in `C:\ProgramData\remotelyOxygen` bleiben, damit eine Neuinstallation Zertifikat und Einstellungen wiederfindet.
+**Deinstallieren** (Windows-Einstellungen → Apps) entfernt Programm, Dienst, beide Aufgaben und Firewall-Regel. Die Daten in `C:\ProgramData\remotelyOxygen` bleiben, damit eine Neuinstallation Zertifikat und Einstellungen wiederfindet.
 
 Ohne Oberfläche für die Softwareverteilung (GPO, Intune, PowerShell): `remotelyOxygen-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` – Port, Netz, Benutzer, Firewall und Ergebnisdatei lassen sich per Parameter setzen, siehe [docs/VERTEILUNG.md](docs/VERTEILUNG.md). Alternativ das Skript:
 

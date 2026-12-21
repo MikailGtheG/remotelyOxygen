@@ -39,9 +39,10 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 Name: "firewall"; Description: "Windows-Firewall für private und Domänennetze öffnen (alle Quelladressen)"; Check: CanSetFirewall
 Name: "desktop"; Description: "Verknüpfung zur Weboberfläche auf dem Desktop"; Flags: unchecked
 Name: "vdd"; Description: "Virtuellen Monitor bereitstellen (Fernsteuerung ohne angeschlossenen Monitor, unsichtbarer Zusatzmonitor)"; Flags: unchecked
-Name: "helper"; Description: "Oxygen-Helfer bei der Anmeldung starten (Dateitransfer: alle Laufwerke dieses PCs, wie das RA-Steuerelement)"; Flags: unchecked
 
 [Files]
+Source: "..\..\dist\oxygen-service-amd64.exe"; DestDir: "{commonpf64}\remotelyOxygen Service"; DestName: "oxygen-service.exe"; Check: not IsArm64; Flags: ignoreversion
+Source: "..\..\dist\oxygen-service-arm64.exe"; DestDir: "{commonpf64}\remotelyOxygen Service"; DestName: "oxygen-service.exe"; Check: IsArm64; Flags: ignoreversion
 Source: "..\..\dist\oxygen-setup.exe"; Flags: dontcopy
 Source: "task.ps1"; Flags: dontcopy
 Source: "task.ps1"; DestDir: "{app}"; Flags: ignoreversion
@@ -57,14 +58,13 @@ Source: "vdd\vdd_settings.xml"; DestDir: "{app}\vdd"; Tasks: vdd; Flags: ignorev
 Source: "vdd\LICENSE-VirtualDisplayDriver.txt"; DestDir: "{app}\vdd"; Tasks: vdd; Flags: ignoreversion
 
 [Registry]
-Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "remotelyOxygen-Helfer"; ValueData: """{app}\oxygen-helper.exe"""; Flags: uninsdeletevalue; Tasks: helper
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "remotelyOxygen-Helfer"; Flags: deletevalue
 
 [Icons]
 Name: "{group}\remotelyOxygen-Weboberfläche"; Filename: "https://127.0.0.1:{code:GetPort}/"
 Name: "{autodesktop}\remotelyOxygen"; Filename: "https://127.0.0.1:{code:GetPort}/"; Tasks: desktop
 
 [Run]
-Filename: "{app}\oxygen-helper.exe"; Flags: nowait runasoriginaluser skipifsilent; Tasks: helper; Check: ConsoleReady
 Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öffnen"; Flags: shellexec postinstall skipifsilent nowait runasoriginaluser; Check: ConsoleReady
 
 [UninstallRun]

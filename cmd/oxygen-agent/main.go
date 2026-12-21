@@ -36,7 +36,13 @@ var runAgent = func(srv *http.Server, ln net.Listener, _ *web.Server) {
 	log.Fatal(srv.ServeTLS(ln, "", ""))
 }
 
+var runHelper func()
+
 func main() {
+	if runHelper != nil && len(os.Args) == 2 && os.Args[1] == "-helper" {
+		runHelper()
+		return
+	}
 	// Neustart-Hilfe nach einem Update (Windows): läuft getrennt vom alten Prozess, bevor irgendetwas anderes passiert.
 	if len(os.Args) > 2 && os.Args[1] == "-update-restart" {
 		pid, _ := strconv.Atoi(os.Args[2])

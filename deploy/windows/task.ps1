@@ -8,7 +8,7 @@
     task.ps1 -Action VddInstall -Bin <oxygen-agent.exe> -Vdd <Ordner mit MttVDD.inf und vdd_settings.xml>
     task.ps1 -Action VddRemove  -Bin <oxygen-agent.exe>
 
-  Register legt dasselbe an wie install.ps1: Datenordner nur für SYSTEM, Administratoren und den Benutzer,
+  Register richtet den Startdienst und zwei interaktive Aufgaben ein. Datenordner nur für SYSTEM, Administratoren und den Benutzer,
   geplante Aufgabe "remotelyOxygen" (bei Anmeldung, höchste Rechte, Neustart bei Absturz – das Update-System
   startet über genau diese Aufgabe neu) und auf Wunsch eine Firewall-Regel für private und Domänennetze.
 #>
@@ -27,8 +27,24 @@ param(
 $ErrorActionPreference = 'Stop'
 $task = 'remotelyOxygen'
 $rule = 'remotelyOxygen'
+$helperTask = 'remotelyOxygen-Helfer'
+$serviceExe = Join-Path $env:ProgramW6432 'remotelyOxygen Service\oxygen-service.exe'
+$servicePath = '"' + $serviceExe + '"'
+
+function Get-OxygenService {
+    $svc = Get-CimInstance Win32_Service -Filter "Name='remotelyOxygen'"
+    if ($svc -and ($svc.PathName -ne $servicePath -or $svc.StartName -ne 'LocalSystem')) {
+        throw 'Ein anderer Dienst verwendet bereits den Namen remotelyOxygen.'
+    }
+    return $svc
+}
 
 function Stop-Agent {
+    if (Get-OxygenService) {
+        Stop-Service -Name $task -ErrorAction Stop
+        (Get-Service -Name $task).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    }
+    Stop-ScheduledTask -TaskName $helperTask -ErrorAction SilentlyContinue
     Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Get-Process oxygen-agent -ErrorAction SilentlyContinue | Stop-Process -Force
     # Port wird erst nach Prozessende frei
@@ -107,6 +123,11 @@ switch ($Action) {
     'Prepare' { Protect-Data }
     'Remove' {
         Stop-Agent
+        if (Get-OxygenService) {
+            & "$env:SystemRoot\System32\sc.exe" delete $task | Out-Null
+            if ($LASTEXITCODE) { throw 'Startdienst konnte nicht entfernt werden' }
+        }
+        Unregister-ScheduledTask -TaskName $helperTask -Confirm:$false -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
         Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     }
@@ -127,8 +148,18 @@ switch ($Action) {
             -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName $task -Force -Settings $settings `
             -Action (New-ScheduledTaskAction -Execute $Bin -Argument "-data `"$Data`"") `
-            -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $User) `
             -Principal (New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest) | Out-Null
-        Start-ScheduledTask -TaskName $task
+        Register-ScheduledTask -TaskName $helperTask -Force -Settings $settings `
+            -Action (New-ScheduledTaskAction -Execute $Bin -Argument '-helper') `
+            -Principal (New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited) | Out-Null
+        if (!(Test-Path -LiteralPath $serviceExe -PathType Leaf)) { throw 'Programmdatei des Startdienstes fehlt' }
+        if (!(Get-OxygenService)) {
+            New-Service -Name $task -DisplayName 'remotelyOxygen' -BinaryPathName $servicePath -StartupType Automatic `
+                -DependsOn Schedule -Description 'Startet Agent und lokalen Dateizugriff im eingerichteten Benutzerkonto.' | Out-Null
+        } else {
+            Set-Service -Name $task -StartupType Automatic
+        }
+        Start-Service -Name $task
+        (Get-Service -Name $task).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     }
 }

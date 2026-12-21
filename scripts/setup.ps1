@@ -10,6 +10,14 @@ foreach ($f in 'oxygen-legacy-agent-windows-386.exe', 'oxygen-setup.exe', 'oxyge
 foreach ($d in 'vdd-x64', 'vdd-arm64') {
     if (-not (Test-Path "dist/$d/MttVDD.inf")) { throw "dist/$d fehlt – zuerst scripts/fetch-vdd.ps1 ausführen" }
 }
+foreach ($arch in 'amd64','arm64') {
+    $oldArch = $env:GOARCH
+    try {
+        $env:GOARCH = $arch
+        go build -trimpath -buildvcs=false -ldflags '-s -w' -o "dist/oxygen-service-$arch.exe" ./cmd/oxygen-service
+        if ($LASTEXITCODE) { throw "Dienst für $arch konnte nicht gebaut werden" }
+    } finally { $env:GOARCH = $oldArch }
+}
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 if (-not (Test-Path $iscc)) {
     choco install innosetup -y --no-progress | Out-Null

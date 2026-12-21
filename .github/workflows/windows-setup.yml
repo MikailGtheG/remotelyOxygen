@@ -105,6 +105,18 @@ jobs:
           if (!(Test-Path "$app\oxygen-agent.exe")) { throw 'Agent fehlt' }
           if (!(Test-Path "$app\oxygen-helper.exe")) { throw 'Helfer fehlt' }
           if (!(Get-ScheduledTask -TaskName remotelyOxygen -ErrorAction SilentlyContinue)) { throw 'Geplante Aufgabe fehlt' }
+          $svc = Get-Service -Name remotelyOxygen -ErrorAction Stop
+          if ($svc.Status -ne 'Running' -or $svc.StartType -ne 'Automatic') { throw 'Startdienst fehlt' }
+          $svc.Dispose()
+          $listener = Get-NetTCPConnection -LocalPort 16501 -State Listen -ErrorAction SilentlyContinue
+          for ($i = 0; !$listener -and $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 500
+            $listener = Get-NetTCPConnection -LocalPort 16501 -State Listen -ErrorAction SilentlyContinue
+          }
+          if (!$listener -or $listener.LocalAddress -ne '127.0.0.1') { throw 'Lokaler Helfer nicht am Loopback-Port' }
+          if ((Get-Process -Id $listener.OwningProcess).ProcessName -ne 'oxygen-agent') { throw 'Falscher Helferprozess' }
+          $helper = Get-ScheduledTask -TaskName remotelyOxygen-Helfer -ErrorAction Stop
+          if ($helper.Principal.RunLevel -ne 'Limited' -or $helper.Actions.Arguments -ne '-helper') { throw 'Helfer falsch eingerichtet' }
           $acl = (Get-Acl "$env:ProgramData\remotelyOxygen").Access | Where-Object { $_.IdentityReference -match 'Users|Benutzer' }
           if ($acl) { throw 'Datenordner für alle Benutzer lesbar' }
           function Test-DataAccess {
@@ -153,6 +165,8 @@ jobs:
           Start-Sleep 2
           if ($proc.ExitCode -or (Test-Path "$app\oxygen-agent.exe") -or !(Test-Path $cfg)) { throw 'Fehler beim Entfernen' }
           if (Get-ScheduledTask -TaskName remotelyOxygen -ErrorAction SilentlyContinue) { throw 'Geplante Aufgabe nicht entfernt' }
+          if (Get-ScheduledTask -TaskName remotelyOxygen-Helfer -ErrorAction SilentlyContinue) { throw 'Helferaufgabe nicht entfernt' }
+          if (Get-Service remotelyOxygen -ErrorAction SilentlyContinue) { throw 'Dienst nicht entfernt' }
       # Treiberinstallation hängt von der Runner-VM ab: Ergebnis wird gemeldet, blockiert aber nicht
       - name: Virtueller Monitor installieren und entfernen
         continue-on-error: true
