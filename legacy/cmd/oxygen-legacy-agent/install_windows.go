@@ -143,6 +143,7 @@ func doInstall(data string, port int, fw string, silent bool, result string) (co
 	if err != nil {
 		return fail("Zertifikat: " + err.Error())
 	}
+	quiet("reg", "delete", runKey, "/v", helperRun, "/f")
 	quiet("reg", "add", runKey, "/v", appName, "/t", "REG_SZ", "/d", `"`+target+`" -run`, "/f")
 	for k, v := range map[string]string{"DisplayName": appName, "DisplayVersion": version, "Publisher": "remotelyOxygen",
 		"UninstallString": `"` + target + `" -uninstall`, "QuietUninstallString": `"` + target + `" -uninstall -silent`,

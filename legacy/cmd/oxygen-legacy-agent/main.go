@@ -53,6 +53,14 @@ func main() {
 	result := flag.String("result", "", "Ergebnis (Rechner, Port, Fingerabdruck, Fehler) in diese INI-Datei schreiben")
 	data := flag.String("data", defaultDataDir(), "Ordner für Konfiguration, Zertifikat und Protokoll")
 	showVersion := flag.Bool("version", false, "Version anzeigen")
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "/") {
+		args, err := setupArgs(os.Args[1:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Args = append(os.Args[:1], args...)
+	}
 	flag.Parse()
 	flag.Visit(func(f *flag.Flag) { portGiven = portGiven || f.Name == "port" })
 	switch {
@@ -93,6 +101,7 @@ func serve(dir string) {
 		log.Printf("Port %d belegt – läuft der Agent schon? %v", cfg.Port, err)
 		return
 	}
+	go runHelper(helperDir())
 	go sampler.run()
 	startNotice()
 	s := newServer(&auditLog{file: filepath.Join(dir, "audit.log")})
@@ -216,4 +225,30 @@ func (s *loadSampler) history() []sample {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]sample{}, s.hist...)
+}
+
+// setupArgs übersetzt nur unterstützte Parameter. Insbesondere niemals eine
+// geforderte Netzwerkbeschränkung stillschweigend durch „alle“ ersetzen.
+func setupArgs(args []string) ([]string, error) {
+	out := []string{"-install"}
+	for _, arg := range args {
+		parts := strings.SplitN(arg, "=", 2)
+		switch strings.ToUpper(parts[0]) {
+		case "/VERYSILENT", "/SILENT":
+			out = append(out, "-silent")
+		case "/SUPPRESSMSGBOXES", "/NORESTART":
+		case "/PORT", "/OXYPORT", "/RESULT":
+			if len(parts) != 2 || parts[1] == "" {
+				return nil, fmt.Errorf("Wert fehlt für %s", parts[0])
+			}
+			key := "-port"
+			if strings.EqualFold(parts[0], "/RESULT") {
+				key = "-result"
+			}
+			out = append(out, key, parts[1])
+		default:
+			return nil, fmt.Errorf("Option für Legacy nicht verfügbar: %s", parts[0])
+		}
+	}
+	return out, nil
 }

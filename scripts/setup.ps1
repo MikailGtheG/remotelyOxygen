@@ -4,7 +4,7 @@
 param([Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$')][string]$Version)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-foreach ($f in 'oxygen-setup.exe', 'oxygen-agent-windows-amd64.exe', 'oxygen-agent-windows-arm64.exe', 'oxygen-helper-windows-amd64.exe', 'oxygen-helper-windows-arm64.exe') {
+foreach ($f in 'oxygen-legacy-agent-windows-386.exe', 'oxygen-setup.exe', 'oxygen-agent-windows-amd64.exe', 'oxygen-agent-windows-arm64.exe', 'oxygen-helper-windows-amd64.exe', 'oxygen-helper-windows-arm64.exe') {
     if (-not (Test-Path "dist/$f")) { throw "dist/$f fehlt" }
 }
 foreach ($d in 'vdd-x64', 'vdd-arm64') {
@@ -17,6 +17,13 @@ if (-not (Test-Path $iscc)) {
 }
 & $iscc /Qp "/DAppVer=$Version" deploy/windows/setup.iss
 if ($LASTEXITCODE) { throw "ISCC: $LASTEXITCODE" }
+$nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+if (-not (Test-Path $nsis)) {
+    choco install nsis -y --no-progress | Out-Null
+    if (-not (Test-Path $nsis)) { throw 'NSIS fehlt' }
+}
+& $nsis /V3 deploy/windows/universal.nsi
+if ($LASTEXITCODE) { throw "NSIS: $LASTEXITCODE" }
 $h = (Get-FileHash dist/remotelyOxygen-Setup.exe -Algorithm SHA256).Hash.ToLower()
 "$h  remotelyOxygen-Setup.exe" | Out-File -Encoding ascii dist/remotelyOxygen-Setup.exe.sha256
 Write-Host "dist/remotelyOxygen-Setup.exe  SHA-256 $h"

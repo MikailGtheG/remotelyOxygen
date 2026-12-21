@@ -23,7 +23,9 @@ Verwaltungsseiten, signierte Selbstupdates (neue Version: einfach erneut install
 
 ### Installieren
 
-Doppelklick auf `oxygen-legacy-agent.exe` → Rückfrage → fertig. Die Meldung zeigt Adresse und Zertifikats-
+Die gemeinsame `remotelyOxygen-Setup.exe` wählt auf älteren Windows-Versionen und auf x86 automatisch den Legacy-Agenten. Der Helfer läuft im angemeldeten Benutzerkontext mit. Unterstützte Verteilungsparameter sind `/VERYSILENT`, `/SILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`, `/PORT=`, `/OXYPORT=` und `/RESULT=`. Unbekannte Optionen führen zum Abbruch.
+
+Alternativ Doppelklick auf `oxygen-legacy-agent.exe` → Rückfrage → fertig. Die Meldung zeigt Adresse und Zertifikats-
 Fingerabdruck (SHA-256) – beim ersten Aufruf im Browser vergleichen.
 
 Verteilung ohne Rückfragen (als Administrator):

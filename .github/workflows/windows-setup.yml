@@ -10,7 +10,33 @@ on:
 permissions:
   contents: read
 jobs:
+  legacy-setup:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.10.8'
+          cache: false
+      - run: echo "GO110=$(go env GOROOT)" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - name: Bauen und prüfen
+        run: |
+          cd legacy && go vet ./... && GOOS=windows GOARCH=386 go vet ./... && cd ..
+          legacy/build.sh 0.0.0-dev dist-legacy
+          cd dist-legacy && sha256sum oxygen-legacy-agent-windows-386.exe > LEGACY-SHA256SUMS && cat LEGACY-SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacy-setup
+          path: dist-legacy/oxygen-legacy-agent-windows-386.exe
+          if-no-files-found: error
   setup:
+    needs: legacy-setup
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -37,6 +63,10 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           go vet ./cmd/oxygen-setup
           if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/download-artifact@v4
+        with:
+          name: legacy-setup
+          path: dist
       - name: Setup bauen
         run: |
           $env:CGO_ENABLED = '0'

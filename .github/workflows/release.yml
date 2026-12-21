@@ -107,6 +107,11 @@ jobs:
           cd legacy && go vet ./... && GOOS=windows GOARCH=386 go vet ./... && cd ..
           legacy/build.sh "${{ needs.release.outputs.version }}" dist-legacy
           cd dist-legacy && sha256sum oxygen-legacy-agent-windows-386.exe > LEGACY-SHA256SUMS && cat LEGACY-SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacy-setup
+          path: dist-legacy/oxygen-legacy-agent-windows-386.exe
+          if-no-files-found: error
       - name: An das Release anhängen
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,7 +121,7 @@ jobs:
 
   # Grafischer Installer: enthält genau die oben gegen die Signatur geprüften Programme.
   setup:
-    needs: release
+    needs: [release, legacy]
     if: needs.release.outputs.skip != '1'
     runs-on: windows-latest
     steps:
@@ -130,6 +135,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-agent
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: legacy-setup
           path: dist
       - name: Prüfsummen der geprüften Programme kontrollieren
         shell: bash
