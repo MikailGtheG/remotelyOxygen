@@ -19,6 +19,12 @@ func TestChatPeers(t *testing.T) {
 	if err != nil || !strings.Contains(one.From, "Anna · PC1") || one.Peer != chatPeer(a) || one.Peer == a.ID {
 		t.Fatalf("Absender: %+v, %v", one, err)
 	}
+	if got := s.chatSince(b, 0).Msgs[0].From; !strings.HasPrefix(got, "Teilnehmer #") || strings.Contains(got, "Anna") {
+		t.Fatal("Helferdaten einer anderen Sitzung sichtbar")
+	}
+	if s.chatSince(a, 0).Msgs[0].From != one.From {
+		t.Fatal("Absender im gemeinsamen Chatverlauf verändert")
+	}
 	two, err := s.sendPeer(b, r, "Antwort")
 	if err != nil || two.Peer == one.Peer || !strings.Contains(two.From, "admin") {
 		t.Fatalf("Zweite Sitzung: %+v, %v", two, err)
