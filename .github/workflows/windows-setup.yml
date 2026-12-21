@@ -116,7 +116,12 @@ jobs:
             Start-Sleep -Milliseconds 500
             $web = Get-NetTCPConnection -LocalPort 24443 -State Listen -ErrorAction SilentlyContinue
           }
-          if (!$web) { throw 'Webkonsole nach Dienstneustart nicht erreichbar' }
+          if (!$web) {
+            Get-Service remotelyOxygen | Format-List Status,StartType
+            Get-ScheduledTask -TaskName 'remotelyOxygen*' | Get-ScheduledTaskInfo | Format-List TaskName,LastRunTime,LastTaskResult
+            Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 8 -ErrorAction SilentlyContinue
+            throw 'Webkonsole nach Dienstneustart nicht erreichbar'
+          }
           $listener = Get-NetTCPConnection -LocalPort 16501 -State Listen -ErrorAction SilentlyContinue
           for ($i = 0; !$listener -and $i -lt 20; $i++) {
             Start-Sleep -Milliseconds 500
@@ -178,6 +183,7 @@ jobs:
           if (Get-Service remotelyOxygen -ErrorAction SilentlyContinue) { throw 'Dienst nicht entfernt' }
       # Treiberinstallation hängt von der Runner-VM ab: Ergebnis wird gemeldet, blockiert aber nicht
       - name: Virtueller Monitor installieren und entfernen
+        if: ${{ !cancelled() && hashFiles('dist/remotelyOxygen-Setup.exe') != '' }}
         continue-on-error: true
         run: |
           $ErrorActionPreference = 'Stop'

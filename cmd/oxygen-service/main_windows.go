@@ -6,11 +6,14 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -58,6 +61,32 @@ func tasks(action string) {
 	}
 }
 
+// /End bestätigt nur den Auftrag. Solange die Aufgabenplanung den alten
+// Prozess noch als laufend führt, würde IgnoreNew den Neustart überspringen.
+func waitStopped() {
+	const script = `
+$ErrorActionPreference = 'Stop'
+$scheduler = New-Object -ComObject Schedule.Service
+$scheduler.Connect()
+$root = $scheduler.GetFolder('\')
+$tasks = @($root.GetTask('remotelyOxygen'), $root.GetTask('remotelyOxygen-Helfer'))
+for ($i = 0; $i -lt 40; $i++) {
+    if ($tasks[0].State -lt 4 -and $tasks[1].State -lt 4) { exit 0 }
+    Start-Sleep -Milliseconds 200
+}
+exit 1
+`
+	wide := utf16.Encode([]rune(script))
+	data := make([]byte, len(wide)*2)
+	for i, v := range wide {
+		binary.LittleEndian.PutUint16(data[i*2:], v)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	bin := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	_ = exec.CommandContext(ctx, bin, "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(data)).Run()
+}
+
 func run(argc, argv uintptr) uintptr {
 	handle, _, _ := manager.NewProc("RegisterServiceCtrlHandlerExW").Call(
 		uintptr(unsafe.Pointer(name)), syscall.NewCallback(control), 0)
@@ -75,8 +104,9 @@ func run(argc, argv uintptr) uintptr {
 		case <-logon:
 			tasks("/Run")
 		case <-stop:
-			report(serviceStatus{state: 3, checkpoint: 1, hint: 15000})
+			report(serviceStatus{state: 3, checkpoint: 1, hint: 25000})
 			tasks("/End")
+			waitStopped()
 			report(serviceStatus{state: 1})
 			return 0
 		}
