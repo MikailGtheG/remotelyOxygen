@@ -122,3 +122,19 @@ func TestVirtualHeadlessAndSession(t *testing.T) {
 		t.Fatalf("dauerhaft: %+v", st)
 	}
 }
+
+func TestVirtualReady(t *testing.T) {
+	real := desktop.Monitor{W: 1280, H: 720}
+	v := desktop.Monitor{Virtual: true, W: 1280, H: 720}
+	if virtualReady(nil) || virtualReady([]desktop.Monitor{real}) || virtualReady([]desktop.Monitor{real, v}) {
+		t.Fatal("Fehlende oder gespiegelte Anzeige als Erweiterung erkannt")
+	}
+	v.X = 1280
+	if !virtualReady([]desktop.Monitor{real, v}) || !virtualReady([]desktop.Monitor{v}) {
+		t.Fatal("Erweiterung oder Betrieb ohne physischen Bildschirm fehlt")
+	}
+	v.H = 0
+	if virtualReady([]desktop.Monitor{v}) {
+		t.Fatal("Leere Anzeige erkannt")
+	}
+}

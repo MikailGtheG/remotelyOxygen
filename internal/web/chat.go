@@ -12,6 +12,7 @@ import (
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
 	"github.com/MikailGtheG/remotelyOxygen/internal/chat"
+	"github.com/MikailGtheG/remotelyOxygen/internal/config"
 	"github.com/MikailGtheG/remotelyOxygen/internal/wsock"
 )
 
@@ -21,7 +22,7 @@ func (s *Server) Chat() *chat.Hub { return s.chat }
 // GET /api/chat?since=ID – Verlauf ab einer Nachricht.
 func (s *Server) handleChatGet(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-	writeJSON(w, s.chat.Since(since))
+	writeJSON(w, s.chatSince(sess, since))
 }
 
 // POST /api/chat {"text":"…"} – Nachricht an den Benutzer am Rechner.
@@ -71,7 +72,7 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request, sess *auth
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
 	send := func() bool {
-		st := s.chat.Since(since)
+		st := s.chatSince(sess, since)
 		if len(st.Msgs) == 0 && st.ReadLocal == lastRead && st.LocalUser == lastUser && st.Window == lastWin {
 			return true
 		}
@@ -119,4 +120,18 @@ func (s *Server) sendPeer(sess *auth.Session, r *http.Request, text string) (cha
 		label += " · " + v.ClientComputer
 	}
 	return s.chat.SendPeer("#"+peer[:6]+" · "+label, text, peer)
+}
+
+// Die Helper-Angaben anderer Teilnehmer bleiben wie in der Legende Admins vorbehalten.
+func (s *Server) chatSince(sess *auth.Session, since int64) chat.State {
+	st := s.chat.Since(since)
+	if sess.Role != config.RoleAdmin {
+		me := chatPeer(sess)
+		for i, m := range st.Msgs {
+			if m.Side == chat.Remote && len(m.Peer) >= 6 && m.Peer != me {
+				st.Msgs[i].From = "Teilnehmer #" + m.Peer[:6]
+			}
+		}
+	}
+	return st
 }

@@ -1,7 +1,7 @@
 ﻿; Grafisches Installationsprogramm für remotelyOxygen (Inno Setup 6).
 ; Bauen: ISCC /DAppVer=0.2.1 deploy\windows\setup.iss  (erwartet dist\oxygen-setup.exe und die Agenten für amd64/arm64)
 ;
-; Installiert wie install.ps1: Programm in "Programme", Daten in %ProgramData%\remotelyOxygen (nur SYSTEM,
+; Installiert zusätzlich den automatischen Windows-Startdienst. Programm in "Programme", Daten in %ProgramData%\remotelyOxygen (nur SYSTEM,
 ; Administratoren und der Benutzer), geplante Aufgabe "remotelyOxygen" mit höchsten Rechten bei Anmeldung.
 ; Über genau diese Aufgabe startet das Update-System den Agenten nach einem Update neu.
 #ifndef AppVer
@@ -340,7 +340,7 @@ begin
     if not Exec(ExpandConstant('{tmp}\oxygen-setup.exe'), '-data "' + DataDir + '" -probe -port=' + EffectivePort,
         '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       PostError := 'Die Weboberfläche antwortet nicht unter https://127.0.0.1:' + EffectivePort +
-        '/ mit dem erwarteten Zertifikat. Bitte prüfen Sie ' + DataDir + '\agent.log und die Aufgabe remotelyOxygen.';
+        '/ mit dem erwarteten Zertifikat. Bitte prüfen Sie ' + DataDir + '\agent.log und den Dienst remotelyOxygen.';
   end;
   if PostError <> '' then begin
     Log(PostError);

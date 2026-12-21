@@ -108,6 +108,15 @@ jobs:
           $svc = Get-Service -Name remotelyOxygen -ErrorAction Stop
           if ($svc.Status -ne 'Running' -or $svc.StartType -ne 'Automatic') { throw 'Startdienst fehlt' }
           $svc.Dispose()
+          # Dienst ohne Benutzerwechsel neu starten. Beide Prozesse müssen über
+          # den Dienst zurückkommen, auch ohne erneute Anmeldung.
+          Restart-Service -Name remotelyOxygen -ErrorAction Stop
+          $web = $null
+          for ($i = 0; !$web -and $i -lt 30; $i++) {
+            Start-Sleep -Milliseconds 500
+            $web = Get-NetTCPConnection -LocalPort 24443 -State Listen -ErrorAction SilentlyContinue
+          }
+          if (!$web) { throw 'Webkonsole nach Dienstneustart nicht erreichbar' }
           $listener = Get-NetTCPConnection -LocalPort 16501 -State Listen -ErrorAction SilentlyContinue
           for ($i = 0; !$listener -and $i -lt 20; $i++) {
             Start-Sleep -Milliseconds 500

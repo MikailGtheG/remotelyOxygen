@@ -89,7 +89,7 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 	taskbar, _, _ := call("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
 	var original uintptr
 	var restart bool
-	var dismissed, current string
+	var dismissed, current, lastTip string
 	refresh := func() {
 		names := ws.RemoteUsers()
 		label := ""
@@ -100,6 +100,18 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 			label = status
 		}
 		current = strings.Join(names, "\n")
+		if label != lastTip {
+			clear(d.tip[:])
+			copy(d.tip[:], syscall.StringToUTF16(status))
+			if len(names) > 0 {
+				copy(d.tip[:], syscall.StringToUTF16(label))
+				d.tip[len(d.tip)-1] = 0
+			}
+			if installed {
+				notify.Call(1, uintptr(unsafe.Pointer(&d)))
+			}
+			lastTip = label
+		}
 		if dismissed != current || len(names) == 0 {
 			dismissed = ""
 		}

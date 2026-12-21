@@ -1,4 +1,5 @@
-# Baut dist\remotelyOxygen-Setup.exe mit Inno Setup 6.
+# Baut dist\remotelyOxygen-Setup.exe mit Inno Setup 6 und NSIS (32-Bit-Auswahl).
+# Vorher legacy/build.sh <Version> dist mit dem Go-1.10.8-Werkzeug ausführen.
 # Erwartet dist\oxygen-setup.exe sowie Agent und Helfer (oxygen-agent-/oxygen-helper-windows-amd64.exe und -arm64.exe).
 #   pwsh scripts/setup.ps1 -Version 0.2.1
 param([Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$')][string]$Version)

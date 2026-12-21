@@ -93,6 +93,7 @@ func (b *accessBanner) update(label string) {
 	// HWND_TOPMOST, SWP_NOACTIVATE | SWP_SHOWWINDOW
 	b.user.NewProc("SetWindowPos").Call(b.hwnd, ^uintptr(0), uintptr(x), uintptr(area.top+8), uintptr(width), height, 0x50)
 	if b.button != 0 {
+		b.user.NewProc("SendMessageW").Call(b.button, 0x30, b.font, 1)
 		b.user.NewProc("SetWindowPos").Call(b.button, ^uintptr(0), uintptr(x+width-32), uintptr(area.top+14), 24, 24, 0x50)
 	}
 	b.user.NewProc("InvalidateRect").Call(b.hwnd, 0, 0)

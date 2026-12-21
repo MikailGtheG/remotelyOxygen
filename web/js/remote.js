@@ -279,10 +279,11 @@ export function remoteView(main, me, { monitor = false } = {}) {
           h('p', { class: 'vnote' }, 'Nicht installiert. Im Setup die Aufgabe „Virtuellen Monitor bereitstellen“ wählen (still: /MERGETASKS="vdd").'));
         return;
       }
-      const cur = !st.enabled ? 'off' : st.reason === 'always' ? 'always' : st.reason === 'auto' ? 'auto' : 'session';
+      const cur = !st.enabled ? 'off' : st.ready === false ? 'pending' : st.reason === 'always' ? 'always' : st.reason === 'auto' ? 'auto' : 'session';
       const opt = (val, label, sub, dis) => h('button', { class: 'mi radio' + (cur === val ? ' sel' : ''), role: 'menuitemradio', 'aria-checked': String(cur === val), disabled: !!dis,
         onclick: () => setVirtual(val) }, h('span', { class: 'ico-sp', 'aria-hidden': 'true' }), h('span', { class: 'mi-l' }, label, h('small', {}, sub)));
       box.replaceChildren(...[h('div', { class: 'mh' }, 'Virtueller Monitor'),
+        cur === 'pending' ? h('p', { class: 'vnote' }, 'Treiber gestartet, aber keine eigene Anzeige erkannt. Erneut aktivieren oder Windows-Anzeigeeinstellungen prüfen.') : null,
         cur === 'auto' ? h('p', { class: 'vnote' }, 'Aktiv, weil an diesem Rechner kein Monitor angeschlossen ist.') : null,
         opt('off', 'Aus', 'kein zusätzlicher Monitor', cur === 'auto'),
         opt('session', 'Für diese Sitzung', 'unsichtbar am Ort, danach wieder aus'),
@@ -290,7 +291,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
         h('p', { class: 'vnote' }, 'Der Fernzugriff wird am Hauptbildschirm und im Infobereich angezeigt.')].filter(Boolean));
     };
     if (vstate) render();
-    api('/api/remote/virtual').then((r) => { vstate = r.virtual; render(); }).catch(() => { vstate = { installed: false }; render(); });
+    api('/api/remote/virtual').then((r) => { vstate = r.virtual; render(); }).catch(() => { box.replaceChildren(h('p', { class: 'vnote' }, 'Monitorstatus konnte nicht geladen werden.')); });
     return box;
   }
   async function setVirtual(mode) {
@@ -327,7 +328,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     peerCount.textContent = String(list.length);
     peersEl.classList.toggle('hidden', list.length < 2);
     peersEl.replaceChildren(...list.map((p) => h('span', { class: 'peer' + (p.me ? ' me' : ''), title: p.me ? 'Sie – Ihr eigener Zeiger ist nicht markiert' : 'Mauszeiger von ' + p.name + ' in dieser Farbe' },
-      swatch(p.color), p.me ? 'Sie' : p.name)));
+      swatch(p.color), p.me ? 'Sie' : (p.clientUser || p.name) + (p.chatPeer ? ' · #' + p.chatPeer.slice(0, 6) : ''))));
     const me1 = list.find((p) => p.me);
     if (me1) myColor = okColor(me1.color);
     if (openMenu && openMenu.classList.contains('legend')) openMenu.replaceChildren(...legend()); // offen: live aktualisieren
@@ -338,6 +339,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
       const kv = [];
       const add = (k, v, hint) => { if (v) kv.push(h('dt', {}, k), h('dd', { title: hint || null }, v)); };
       const computer = p.clientComputer ? p.clientComputer : p.host || '';
+      add('Sitzung', p.chatPeer ? '#' + p.chatPeer.slice(0, 6) : '');
       add('Rechner', computer, p.clientComputer ? 'laut Oxygen-Helfer auf diesem PC' : p.host ? 'per DNS ermittelt' : '');
       add('IP-Adresse', p.ip);
       add('Benutzer dort', p.clientUser || (p.ip ? 'unbekannt (kein Oxygen-Helfer)' : ''), p.clientUser ? 'laut Oxygen-Helfer: dort angemeldetes Windows-Konto' : '');
