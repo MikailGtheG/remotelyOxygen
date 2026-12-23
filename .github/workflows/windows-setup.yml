@@ -254,9 +254,15 @@ jobs:
           Get-CimInstance Win32_ComputerSystem | Format-List UserName
           $console = (query session | Select-String '\bconsole\b').Line -replace '^.*?\s(\d+)\s+\w+.*$', '$1'
           Write-Host "Eigene Sitzung $me, Konsole $console"
-          tsdiscon $console
-          Start-Sleep 5
+          # Die Testmaschine meldet sich sonst sofort wieder automatisch an
+          $wl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+          Get-ItemProperty $wl | Format-List AutoAdminLogon, ForceAutoLogon, AutoLogonCount
+          Set-ItemProperty $wl -Name AutoAdminLogon -Value '0'
+          Remove-ItemProperty $wl -Name ForceAutoLogon, AutoLogonCount -ErrorAction SilentlyContinue
+          tsdiscon $console /V
+          for ($i = 0; $i -lt 10 -and (query session | Select-String '\bconsole\b.*runneradmin'); $i++) { Start-Sleep 1 }
           query session
+          if (query session | Select-String '\bconsole\b.*runneradmin') { throw 'Testaufbau: Konsole nicht frei' }
           $ini = "$env:RUNNER_TEMP\signin.ini"
           $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PORT=24443 /USER=$env:COMPUTERNAME\oxytest /RESULT=`"$ini`" /LOG=`"$env:RUNNER_TEMP\signin.log`"" -PassThru -Wait
           Get-Content $ini -ErrorAction SilentlyContinue
