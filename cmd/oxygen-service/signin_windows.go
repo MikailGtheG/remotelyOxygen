@@ -18,6 +18,8 @@ import (
 // Sperrbildschirm und UAC-Abfragen erreicht. Beide beenden sich selbst, wenn die Lage wechselt.
 type signIn struct {
 	proc    syscall.Handle
+	exe     string
+	built   time.Time // Stand der Programmdatei beim Start
 	started time.Time
 	next    time.Time
 	wait    time.Duration
@@ -27,7 +29,12 @@ type signIn struct {
 func (g *signIn) check() {
 	if g.proc != 0 {
 		if ev, _ := syscall.WaitForSingleObject(g.proc, 0); ev != syscall.WAIT_OBJECT_0 {
-			return // läuft
+			if st, err := os.Stat(g.exe); err != nil || st.ModTime().Equal(g.built) {
+				return // läuft
+			}
+			// Update eingespielt: Der Prozess soll nicht mit der alten Fassung weiterlaufen
+			_ = syscall.TerminateProcess(g.proc, 0)
+			_, _ = syscall.WaitForSingleObject(g.proc, 5000)
 		}
 		syscall.CloseHandle(g.proc)
 		g.proc = 0
@@ -52,12 +59,17 @@ func (g *signIn) check() {
 	if idle {
 		args = []string{"-data", data, "-signin", state}
 	}
+	st, err := os.Stat(exe)
+	if err != nil { // wird gerade ausgetauscht
+		g.backoff()
+		return
+	}
 	p, err := winsession.StartSecure(exe, args...)
 	if err != nil {
 		g.backoff()
 		return
 	}
-	g.proc, g.started = p, time.Now()
+	g.proc, g.started, g.exe, g.built = p, time.Now(), exe, st.ModTime()
 }
 
 // backoff: 2, 4, 8 … höchstens 30 Sekunden bis zum nächsten Versuch.

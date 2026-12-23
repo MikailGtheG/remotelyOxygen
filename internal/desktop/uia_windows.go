@@ -102,8 +102,10 @@ var uiaBusy atomic.Bool
 // withUI führt f auf einem eigenen COM-Thread aus. Antwortet ein fremdes Fenster nicht, kehrt withUI nach
 // der Frist zurück; bis der hängende Aufruf endet, beginnt kein weiterer.
 func withUI(limit time.Duration, f func(*uiSession) error) error {
-	if !uiaBusy.CompareAndSwap(false, true) {
-		return errors.New("UI-Automatisierung ist beschäftigt")
+	for end := time.Now().Add(limit); !uiaBusy.CompareAndSwap(false, true); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			return errors.New("UI-Automatisierung ist beschäftigt")
+		}
 	}
 	done := make(chan error, 1)
 	go func() {
