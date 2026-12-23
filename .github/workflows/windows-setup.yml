@@ -163,9 +163,11 @@ jobs:
           Test-DataAccess
           Test-WebLinks
           if ((Get-FileHash $cfg).Hash -ne $before) { throw 'Einstellungen überschrieben' }
+          # Inno Setup merkt sich /TASKS=desktop. Erst der nächste Aufruf soll die Firewall-Regel anlegen.
+          if (Get-NetFirewallRule -DisplayName remotelyOxygen -ErrorAction SilentlyContinue) { throw 'Firewall trotz abgewählter Aufgabe geöffnet' }
           # Neu festlegen mit Netz und Ergebnisdatei (Verteilung per Skript)
           $ini = "$env:RUNNER_TEMP\oxygen.ini"
-          $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CONFIG=new /PORT=24444 /LOGDAYS=30 /NETWORK=10.8.0.0/24 /RESULT=`"$ini`"" -PassThru -Wait
+          $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CONFIG=new /PORT=24444 /LOGDAYS=30 /NETWORK=10.8.0.0/24 /MERGETASKS=firewall /RESULT=`"$ini`"" -PassThru -Wait
           if ($p.ExitCode) { throw "Neu festlegen: Code $($p.ExitCode)" }
           $c = Get-Content $cfg -Raw | ConvertFrom-Json
           if ($c.listen -ne ':24444' -or ($c.allow -notcontains '10.8.0.0/24') -or $c.audit_keep_days -ne 30) { throw "Parameter nicht übernommen: $($c | ConvertTo-Json -Compress)" }
