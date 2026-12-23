@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"log"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
@@ -165,6 +167,10 @@ type winDesktop struct {
 	bw, bh         int
 	vx, vy, vw, vh int
 
+	dxgi      *dxgiCapture // nil: GDI
+	dxgiRetry time.Time    // nach einem Fehler nicht sofort neu versuchen
+	method    string       // zuletzt protokolliertes Aufnahmeverfahren
+
 	curMu     sync.Mutex // getrennt von mu: Zeiger und Eingaben warten nie auf eine Aufnahme
 	curHandle uintptr
 	curAt     time.Time
@@ -214,6 +220,9 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 	if vw <= 0 || vh <= 0 {
 		return nil, errors.New("Bildschirmgröße 0")
 	}
+	if img := d.captureDXGI(image.Rect(d.vx, d.vy, d.vx+vw, d.vy+vh)); img != nil {
+		return img, nil
+	}
 	screen, _, _ := procGetDC.Call(0)
 	if screen == 0 {
 		return nil, errors.New("GetDC fehlgeschlagen")
@@ -250,6 +259,43 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 	img := image.NewRGBA(image.Rect(0, 0, vw, vh))
 	Rows(vh, func(from, to int) { bgraToRGBA(img.Pix[from*vw*4:to*vw*4], src[from*vw*4:to*vw*4]) })
 	return img, nil
+}
+
+// captureDXGI liefert nil, wenn gerade GDI aufnehmen muss. OXYGEN_CAPTURE=gdi schaltet DXGI ab.
+func (d *winDesktop) captureDXGI(screen image.Rectangle) *image.RGBA {
+	if os.Getenv("OXYGEN_CAPTURE") == "gdi" {
+		return nil
+	}
+	if d.dxgi != nil && d.dxgi.screen != screen {
+		d.dxgi.close()
+		d.dxgi = nil
+	}
+	var err error
+	if d.dxgi == nil {
+		if time.Now().Before(d.dxgiRetry) {
+			return nil
+		}
+		d.dxgi, err = newDXGI(screen)
+	}
+	if err == nil {
+		var img *image.RGBA
+		if img, err = d.dxgi.capture(); err == nil {
+			d.note("DXGI")
+			return img
+		}
+		d.dxgi.close()
+		d.dxgi = nil
+	}
+	d.dxgiRetry = time.Now().Add(3 * time.Second)
+	d.note("GDI (DXGI nicht möglich: " + err.Error() + ")")
+	return nil
+}
+
+func (d *winDesktop) note(method string) {
+	if method != d.method {
+		d.method = method
+		log.Printf("Bildaufnahme: %s", method)
+	}
 }
 
 // Cursor liefert Position und Form des Zeigers, ohne auf eine laufende Aufnahme zu warten.

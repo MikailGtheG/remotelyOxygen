@@ -94,3 +94,11 @@ internal/web/         Router, Middleware, eingebettete Oberfläche
 web/                  Oberfläche (HTML, CSS, JS, vendor/)
 docs/                 Architektur, Sicherheit
 ```
+
+## Bildübertragung
+
+Windows nimmt über DXGI Desktop Duplication auf (`internal/desktop/dxgi_windows.go`) und fällt auf GDI zurück, etwa
+bei Remotedesktop oder gedrehten Monitoren; `agent.log` nennt das Verfahren (`Bildaufnahme: …`), die Umgebungsvariable
+`OXYGEN_CAPTURE=gdi` erzwingt GDI. Aufnahme und Kodierung laufen parallel. Der Browser erhält mit `tiles=1` nur die
+geänderten Bereiche (`internal/remote/tiles.go`, `web/js/tiles.js`); ohne den Parameter bleibt es beim MJPEG-Strom.
+Der XP-Agent nutzt weiter GDI und MJPEG.

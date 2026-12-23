@@ -78,7 +78,7 @@ def main():
                   f"Gast sieht nur Ansicht-Funktionen: {visible_nav()}")
             check(page.locator(".card h2", has_text="Prozesse").count() == 0, "Gast: kein Prozess-Kasten im Dashboard")
             page.goto(URL + "/#/remote")
-            page.wait_for_selector("img.screen")
+            page.wait_for_selector(".screen")
             time.sleep(1)
             check("nur ansehen" in page.text_content(".rbar"), "Fernsteuerung für Gast nur ansehen")
             check(page.is_disabled("button[title='Strg+Alt+Entf senden']"), "Sondertasten für Gast deaktiviert")
@@ -374,14 +374,14 @@ def main():
             check(page.locator("#nav .nbadge").count() == 0, "Zähler verschwindet beim Lesen")
             # ---------------- Fernsteuerung (der Mauszeiger kommt getrennt vom Bild)
             page.goto(URL + "/#/remote")
-            wait_js("document.querySelector('img.screen') && document.querySelector('img.screen').naturalWidth > 0")
+            wait_js("document.querySelector('.screen') && document.querySelector('.screen').naturalWidth > 0")
             wait_js("!document.querySelector('.connect')")
             check(True, "Verbinden-Dialog läuft durch und schließt sich")
             wait_js("document.querySelector('.rbar .dot').classList.contains('ok')")
-            box = page.locator("img.screen").bounding_box()
+            box = page.locator(".screen").bounding_box()
             page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
             # Eigener Zeiger: Form des Rechners, vom Browser selbst gezeigt und damit ohne Verzögerung
-            wait_js("getComputedStyle(document.querySelector('img.screen')).cursor.startsWith('url(')")
+            wait_js("getComputedStyle(document.querySelector('.screen')).cursor.startsWith('url(')")
             check(True, "Browser zeigt den Mauszeiger des Rechners selbst")
             time.sleep(0.4)
             check(page.locator("canvas.ghost").is_hidden(), "kein doppelter Zeiger bei eigener Bewegung")
@@ -395,7 +395,7 @@ def main():
             p3.close()
             # Ein Klick ist sofort im Bild zu sehen, auch bei niedriger Bildrate
             page.mouse.move(box["x"] + box["width"] * 0.4, box["y"] + box["height"] * 0.5)
-            page.evaluate("""() => { const i = document.querySelector('img.screen'), c = document.createElement('canvas'); c.width = c.height = 1;
+            page.evaluate("""() => { const i = document.querySelector('.screen'), c = document.createElement('canvas'); c.width = c.height = 1;
                 const g = c.getContext('2d', { willReadFrequently: true }); window.__click = 0;
                 i.addEventListener('pointerdown', () => { const t = performance.now(); const f = () => { const k = i.naturalWidth / 1280;
                   g.drawImage(i, 22 * k, 22 * k, 1, 1, 0, 0, 1, 1);
@@ -411,9 +411,9 @@ def main():
                 page.goto(URL + "/#/dashboard"); page.goto(URL + "/#/remote")
             wsi.value.on("framesent", lambda f: sent.append(json.loads(f)) if f.startswith("{") else None)
             wait_js("document.querySelector('.rbar .dot') && document.querySelector('.rbar .dot').classList.contains('ok')")
-            page.focus("img.screen")
+            page.focus(".screen")
             sent.clear()
-            page.evaluate("""() => { const i = document.querySelector('img.screen');
+            page.evaluate("""() => { const i = document.querySelector('.screen');
                 const ev = (t, code, key, o) => i.dispatchEvent(new KeyboardEvent(t, { code, key, bubbles: true, cancelable: true, ...o }));
                 const g = { modifierAltGraph: true };
                 ev('keydown', 'ControlLeft', 'Control', { ctrlKey: true }); ev('keydown', 'AltRight', 'AltGraph', g);
@@ -422,9 +422,9 @@ def main():
             time.sleep(0.4)
             keys = [m["t"] + ":" + m["c"] for m in sent if m["t"] in ("kd", "ku")]
             check(keys == ["kd:ControlLeft", "kd:AltRight", "kd:KeyQ", "ku:KeyQ", "ku:ControlLeft", "ku:AltRight"], f"AltGr bleibt bis nach dem Zeichen gedrückt {keys}")
-            wait_js("document.querySelector('img.screen').naturalWidth > 0")
+            wait_js("document.querySelector('.screen').naturalWidth > 0")
             wait_js("!document.querySelector('.connect')")
-            box = page.locator("img.screen").bounding_box()
+            box = page.locator(".screen").bounding_box()
             # Lupe: an, Zoomstufe, Canvas folgt der Maus, Klicks gehen weiter durch
             page.click("button[title^='Lupe']")
             page.mouse.move(box["x"] + 80, box["y"] + 60)
@@ -461,7 +461,7 @@ def main():
             check(wait_size([800, 600]), f"kleines Fenster {st[:2]}: Rechner auf {remote_size()}")
             page.set_viewport_size({"width": 1960, "height": 1200})
             check(wait_size([1600, 900]), f"großes Fenster {page.evaluate(geo)[:2]}: Rechner auf {remote_size()}")
-            wait_js("document.querySelector('img.screen').naturalWidth === 1600 && document.querySelector('.frame').clientWidth === 1600", 10)
+            wait_js("document.querySelector('.screen').naturalWidth === 1600 && document.querySelector('.frame').clientWidth === 1600", 10)
             check(True, "danach wird 1:1 angezeigt")
             page.click("button[title^='Skalierung']"); page.click(".menu .mi:has-text('Einpassen')")
             check(wait_size([1280, 800]), f"andere Skalierung stellt die Windows-Einstellung wieder her {remote_size()}")
@@ -476,7 +476,7 @@ def main():
                 page.mouse.move(x0 + i * 10, y0)
             page.mouse.up()
             time.sleep(1.5)
-            red = page.evaluate("""() => { const i = document.querySelector('img.screen'); const c = document.createElement('canvas');
+            red = page.evaluate("""() => { const i = document.querySelector('.screen'); const c = document.createElement('canvas');
                 c.width = i.naturalWidth; c.height = i.naturalHeight; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
                 const y = Math.round(c.height * 0.4), d = g.getImageData(0, y - 3, c.width, 7).data; let n = 0;
                 for (let k = 0; k < d.length; k += 4) if (d[k] > 200 && d[k + 1] < 140 && d[k + 2] < 140) n++; return n; }""")
@@ -488,7 +488,7 @@ def main():
             page.click("button[title='Optionen']")
             wait_js("document.querySelector('.menu select[aria-label=Bildschirmauflösung]') && !document.querySelector('.menu select[aria-label=Bildschirmauflösung]').disabled")
             page.select_option(".menu select[aria-label=Bildschirmauflösung]", "1024x768")
-            wait_js("document.querySelector('img.screen').naturalWidth > 0 && Math.abs(document.querySelector('img.screen').naturalWidth / document.querySelector('img.screen').naturalHeight - 4 / 3) < 0.01", 10)
+            wait_js("document.querySelector('.screen').naturalWidth > 0 && Math.abs(document.querySelector('.screen').naturalWidth / document.querySelector('.screen').naturalHeight - 4 / 3) < 0.01", 10)
             check(True, "Auflösung 1024 × 768 eingestellt")
             # Host-Bildschirmüberwachung: auch als Admin nur ansehen (serverseitig erzwungen)
             page.goto(URL + "/#/monitor")

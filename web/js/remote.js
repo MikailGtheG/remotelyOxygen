@@ -3,6 +3,7 @@ import { handleError, refreshMe } from './app.js';
 import { icon } from './icons.js';
 import { chatPanel, watchUnread } from './chat.js';
 import * as credential from './credential.js';
+import { tileScreen } from './tiles.js';
 import { helperStatus, reportClient } from './fm/helper.js';
 
 // Bildqualität: JPEG-Qualität und Anteil der angezeigten Größe, die übertragen wird
@@ -47,7 +48,11 @@ export function remoteView(main, me, { monitor = false } = {}) {
 
   // ---------------- Grundgerüst
   const dot = h('span', { class: 'dot', title: 'Verbindung wird aufgebaut' });
-  const img = h('img', { class: 'screen', alt: 'Bildschirm von ' + host, tabindex: '0', draggable: 'false' });
+  // Mit tiles zeichnet eine Canvas nur die geänderten Bereiche; ältere Agenten (XP) liefern MJPEG in ein Bild.
+  const tiles = !!me.features.tiles;
+  const img = tiles
+    ? tileScreen('Bildschirm von ' + host)
+    : h('img', { class: 'screen', alt: 'Bildschirm von ' + host, tabindex: '0', draggable: 'false' });
   const ink = h('canvas', { class: 'ink' }); // sofortige Vorschau eigener Striche, bis der Agent sie im Bild zeigt
   const still = h('canvas', { class: 'still hidden', 'aria-hidden': 'true' }); // letztes Bild während einer Unterbrechung
   const ghost = h('canvas', { class: 'ghost hidden', 'aria-hidden': 'true' }); // Zeiger des Rechners, wenn ihn jemand anders bewegt
@@ -627,7 +632,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
     const nw = area().w || img.naturalWidth, nh = area().h || img.naturalHeight;
     lastReq = nw && frame.clientWidth ? streamSize(frame.clientWidth, frame.clientHeight, nw, nh) : 'full';
     const size = lastReq === 'full' ? '&scale=100' : '&width=' + lastReq.split('x')[0] + '&height=' + lastReq.split('x')[1];
-    img.src = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + (mon >= 0 ? '&mon=' + mon : '') + (me.features.cursor ? '&cursor=0' : '') + '&r=' + Math.random();
+    const url = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + (mon >= 0 ? '&mon=' + mon : '') + (me.features.cursor ? '&cursor=0' : '') + '&r=' + Math.random();
+    if (tiles) img.open(url + '&tiles=1'); else img.src = url;
   }
   img.addEventListener('load', () => { done(2); if (!lostAt) { still.classList.add('hidden'); if (waiting) wait(''); } if (noDisplay) { noDisplay = false; setStatus(); } });
   // Stream weg: Anzeige fehlt (503) oder Netz unterbrochen – nachfragen und in Ruhe neu verbinden
@@ -952,7 +958,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     window.removeEventListener('blur', releaseKeys);
     wsSend({ t: 'rel' });
     if (ws) ws.close();
-    img.removeAttribute('src'); // beendet den MJPEG-Strom
+    if (tiles) img.close(); else img.removeAttribute('src'); // beendet den Bildstrom
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   };
 }

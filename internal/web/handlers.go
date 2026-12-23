@@ -192,6 +192,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 		feat["displayAvailable"] = s.remote.Available()
 		feat["modes"] = s.remote.CanChangeMode()
 		feat["cursor"] = s.remote.HasPointer()
+		feat["tiles"] = true // Bildstrom nur mit geänderten Bereichen
 	}
 	writeJSON(w, map[string]any{"name": sess.Name, "source": sess.Source, "role": sess.Role, "csrf": sess.CSRF, "chatPeer": chatPeer(sess),
 		"version": s.o.Version, "features": feat})

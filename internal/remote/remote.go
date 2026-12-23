@@ -4,8 +4,10 @@ package remote
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"hash/crc32"
+	"image"
 	"maps"
 	"net/http"
 	"slices"
@@ -63,14 +65,15 @@ func (rm *Remote) Info() map[string]int {
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli)
 
-// Stream liefert multipart/x-mixed-replace mit JPEG-Bildern. Unveränderte Bilder werden höchstens
-// alle 2 s wiederholt.
+// Stream liefert multipart/x-mixed-replace mit JPEG-Bildern, mit tiles=1 nur die geänderten Bereiche (tiles.go).
+// Bei ruhigem Bild folgt höchstens alle 2 s ein Lebenszeichen.
 func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, v Viewer) {
 	q := r.URL.Query()
 	fps := intParam(q.Get("fps"), 15, 1, 60)
 	quality := intParam(q.Get("q"), 70, 20, 95)
 	pct := intParam(q.Get("scale"), 100, 25, 100)
 	mon := intParam(q.Get("mon"), -1, -1, 63)
+	tiles := q.Get("tiles") == "1"
 	width, height := 0, 0
 	if q.Has("width") || q.Has("height") {
 		width = intParam(q.Get("width"), 0, 0, 4096)
@@ -87,13 +90,17 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, 
 	}
 	rc := http.NewResponseController(w)
 	const boundary = "oxyframe"
-	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
-	w.Header().Set("Cache-Control", "no-store")
 	// Chromium zeigt ein Teilbild erst an, wenn die Kopfzeilen des nächsten Teils da sind. Sie gehen deshalb
 	// sofort mit dem Bild hinaus; sonst erschiene jede Änderung erst mit dem nächsten Bild.
 	const part = "--" + boundary + "\r\nContent-Type: image/jpeg\r\n\r\n"
 	const next = "\r\n" + part
-	_, _ = w.Write([]byte(part))
+	w.Header().Set("Cache-Control", "no-store")
+	if tiles {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	} else {
+		w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
+		_, _ = w.Write([]byte(part))
+	}
 	fl.Flush()
 	defer rm.board.join(viewer, v, false)()
 
@@ -102,63 +109,63 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, 
 	if q.Get("cursor") == "0" {
 		pointer = nil
 	}
-	interval := time.Second / time.Duration(fps)
-	timer := time.NewTimer(0)
-	defer timer.Stop()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var lastImg, lastOut *image.RGBA
 	var lastMarks []mark
 	var lastCursor desktop.Cursor
 	var lastView view
 	var lastSum uint32
-	var started, lastSent time.Time
+	var lastSent time.Time
 	var buf bytes.Buffer
-	for {
-		gap, wake := rm.act.next(interval)
-		if d := gap - time.Since(started); d > 0 {
-			timer.Reset(d)
-			select {
-			case <-r.Context().Done():
-				return
-			case <-wake: // Eingabe: Abstand neu bestimmen, meist sofort aufnehmen
-				continue
-			case <-timer.C:
-			}
-		}
-		if r.Context().Err() != nil {
-			return
-		}
-		started = time.Now()
-		img, _, err := rm.cap.Get(gap / 2)
-		if err != nil || img == nil {
-			if !rm.Available() {
-				return
-			}
-			continue
-		}
+	for img := range rm.frames(ctx, time.Second/time.Duration(fps)) {
 		var cursor desktop.Cursor
 		if pointer != nil {
 			cursor, _ = pointer.Cursor()
 		}
-		sum := crc32.Checksum(img.Pix, crcTable)
+		var sum uint32
+		if img != lastImg { // DXGI liefert bei ruhigem Bild dasselbe Bild noch einmal
+			sum = crc32.Checksum(img.Pix, crcTable)
+		} else {
+			sum = lastSum
+		}
+		lastImg = img
 		marks, _ := rm.board.snapshot(viewer, time.Now())
 		vw := rm.viewOf(mon) // jedes Mal neu: Monitore können wegfallen oder hinzukommen
-		changed := buf.Len() == 0 || sum != lastSum || cursor != lastCursor || vw != lastView || !slices.EqualFunc(marks, lastMarks, sameMark)
-		if !changed && time.Since(lastSent) < 2*time.Second {
+		changed := lastOut == nil || sum != lastSum || cursor != lastCursor || vw != lastView || !slices.EqualFunc(marks, lastMarks, sameMark)
+		idle := time.Since(lastSent) >= 2*time.Second
+		if !changed && !idle {
 			continue
 		}
+		var rects []image.Rectangle
 		if changed {
 			lastMarks, lastCursor, lastView, lastSum = marks, cursor, vw, sum
-			img = vw.crop(withPointer(img, cursor))
+			out := vw.crop(withPointer(img, cursor))
 			if width > 0 {
-				img = desktop.Resize(img, width, height)
+				out = desktop.Resize(out, width, height)
 			} else {
-				img = desktop.Scale(img, pct)
+				out = desktop.Scale(out, pct)
 			}
+			out = overlay(out, vw.marks(marks))
+			if tiles {
+				if rects = changedRects(lastOut, out); len(rects) == 0 && !idle {
+					continue
+				}
+			}
+			lastOut = out
+		}
+		var err error
+		switch {
+		case tiles:
+			err = encodeTiles(&buf, lastOut, rects, quality)
+		case changed:
 			buf.Reset()
-			if err := encodeJPEG(&buf, overlay(img, vw.marks(marks)), quality); err != nil {
-				buf.Reset()
-				continue
+			if err = encodeJPEG(&buf, lastOut, quality); err == nil {
+				buf.WriteString(next)
 			}
-			buf.WriteString(next)
+		}
+		if err != nil {
+			return
 		}
 		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 		if _, err := w.Write(buf.Bytes()); err != nil {
