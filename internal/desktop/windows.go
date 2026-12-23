@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -170,6 +171,8 @@ type winDesktop struct {
 	dxgi      *dxgiCapture // nil: GDI
 	dxgiRetry time.Time    // nach einem Fehler nicht sofort neu versuchen
 	method    string       // zuletzt protokolliertes Aufnahmeverfahren
+	gdiOnly   atomic.Bool  // vom Bediener gewählt
+	active    atomic.Value // string, für CaptureMethod ohne auf eine Aufnahme zu warten
 
 	curMu     sync.Mutex // getrennt von mu: Zeiger und Eingaben warten nie auf eine Aufnahme
 	curHandle uintptr
@@ -263,7 +266,12 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 
 // captureDXGI liefert nil, wenn gerade GDI aufnehmen muss. OXYGEN_CAPTURE=gdi schaltet DXGI ab.
 func (d *winDesktop) captureDXGI(screen image.Rectangle) *image.RGBA {
-	if os.Getenv("OXYGEN_CAPTURE") == "gdi" {
+	if d.gdiOnly.Load() || os.Getenv("OXYGEN_CAPTURE") == "gdi" {
+		if d.dxgi != nil {
+			d.dxgi.close()
+			d.dxgi = nil
+		}
+		d.note("GDI (so eingestellt)")
 		return nil
 	}
 	if d.dxgi != nil && d.dxgi.screen != screen {
@@ -291,7 +299,20 @@ func (d *winDesktop) captureDXGI(screen image.Rectangle) *image.RGBA {
 	return nil
 }
 
+func (d *winDesktop) SetGDI(only bool) {
+	if d.gdiOnly.Swap(only) != only {
+		d.active.Store("")
+	}
+}
+
+func (d *winDesktop) CaptureMethod() string {
+	s, _ := d.active.Load().(string)
+	return s
+}
+
 func (d *winDesktop) note(method string) {
+	name, _, _ := strings.Cut(method, " ")
+	d.active.Store(name)
 	if method != d.method {
 		d.method = method
 		log.Printf("Bildaufnahme: %s", method)

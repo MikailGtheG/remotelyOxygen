@@ -23,6 +23,23 @@ const (
 	maxRects = 24
 )
 
+// CaptureMethod liefert das benutzte Aufnahmeverfahren; ok: es lässt sich wählen.
+func (rm *Remote) CaptureMethod() (string, bool) {
+	s, ok := rm.d.(desktop.CaptureSelector)
+	if !ok {
+		return "", false
+	}
+	return s.CaptureMethod(), true
+}
+
+// SelectCapture gilt für alle Betrachter; der zuletzt geöffnete Bildstrom eines Admins bestimmt.
+func (rm *Remote) SelectCapture(choice string) {
+	if s, ok := rm.d.(desktop.CaptureSelector); ok && (choice == "gdi" || choice == "auto") {
+		s.SetGDI(choice == "gdi")
+		rm.cap.Reset()
+	}
+}
+
 // changedRects liefert die Bereiche von cur, die sich gegenüber prev geändert haben, relativ zu cur.Bounds().Min.
 func changedRects(prev, cur *image.RGBA) []image.Rectangle {
 	b := cur.Bounds()

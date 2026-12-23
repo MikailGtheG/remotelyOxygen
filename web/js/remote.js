@@ -15,7 +15,7 @@ const SCALE = {
   auto: ['resolution', 'Auflösung anpassen', 'Der Rechner wechselt auf die Auflösung, die am besten in dieses Fenster passt. Nach der Fernsteuerung gilt wieder die Windows-Einstellung.'],
 };
 const STORE = 'oxygen.remote';
-const DEFAULTS = { fps: 30, quality: 'hoch', scale: 'fit', fsScale: 'stretch', lens: 0, autoClose: true };
+const DEFAULTS = { fps: 30, quality: 'hoch', scale: 'fit', fsScale: 'stretch', lens: 0, autoClose: true, capture: 'auto', transfer: 'tiles' };
 
 function loadCfg() {
   try {
@@ -38,6 +38,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
   // Eingabe erlaubt: Admins und eingeladene Gäste mit Bedienrecht (nie bei der Überwachung)
   const admin = (me.role === 'admin' || !!(me.features.guest && me.features.control)) && !monitor;
   const canModes = admin && me.role === 'admin' && !!me.features.modes;
+  const canCapture = me.role === 'admin' && typeof me.features.capture === 'string';
   const host = (state.info && state.info.hostname) || location.hostname;
   let screens = me.features.screens || { w: 0, h: 0 };
   // Monitorauswahl: -1 = alle Monitore; sonst Nummer in der Liste des Agenten (Hauptbildschirm zuerst)
@@ -154,6 +155,13 @@ export function remoteView(main, me, { monitor = false } = {}) {
       h('label', {}, 'Bildqualität', q),
       h('label', {}, 'Bildrate', f),
     ];
+    if (canCapture) items.push(captureField());
+    if (tiles) {
+      const u = h('select', { 'aria-label': 'Übertragung', onchange: () => { cfg.transfer = u.value; saveCfg(cfg); startStream(); } },
+        h('option', { value: 'tiles', selected: cfg.transfer !== 'full' }, 'Nur Änderungen'),
+        h('option', { value: 'full', selected: cfg.transfer === 'full' }, 'Ganze Bilder'));
+      items.push(h('label', { title: '„Nur Änderungen“ spart Datenmenge und Zeit' }, 'Übertragung', u));
+    }
     if (canModes) items.push(resolutionField());
     items.push(h('hr'),
       h('div', { class: 'row' }, t, h('button', { class: 'mi', disabled: !admin, onclick: send }, 'Senden')),
@@ -161,6 +169,17 @@ export function remoteView(main, me, { monitor = false } = {}) {
       h('label', { class: 'chk' }, 'Verbinden-Dialog automatisch schließen', ac));
     return items;
   }, 'Optionen');
+
+  // Aufnahmeverfahren des Rechners; der erste Eintrag nennt, was gerade läuft
+  function captureField() {
+    const auto = h('option', { value: 'auto', selected: cfg.capture !== 'gdi' }, 'Automatisch (DXGI)');
+    const sel = h('select', { 'aria-label': 'Aufnahme', onchange: () => { cfg.capture = sel.value; saveCfg(cfg); closeMenus(); startStream(); } },
+      auto, h('option', { value: 'gdi', selected: cfg.capture === 'gdi' }, 'GDI (bisheriges Verfahren)'));
+    if (cfg.capture !== 'gdi') {
+      api('/api/me').then((m) => { if (m.features.capture) auto.textContent = 'Automatisch – läuft über ' + m.features.capture; }).catch(() => {});
+    }
+    return h('label', { title: 'Gilt für alle, die diesen Rechner gerade sehen' }, 'Aufnahme', sel);
+  }
 
   // Bildschirmauflösung des Rechners (wie RA): gilt bis zum Ende der letzten Fernsteuerung
   function resolutionField() {
@@ -633,7 +652,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
     lastReq = nw && frame.clientWidth ? streamSize(frame.clientWidth, frame.clientHeight, nw, nh) : 'full';
     const size = lastReq === 'full' ? '&scale=100' : '&width=' + lastReq.split('x')[0] + '&height=' + lastReq.split('x')[1];
     const url = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + (mon >= 0 ? '&mon=' + mon : '') + (me.features.cursor ? '&cursor=0' : '') + '&r=' + Math.random();
-    if (tiles) img.open(url + '&tiles=1'); else img.src = url;
+    const choice = (canCapture ? '&capture=' + (cfg.capture === 'gdi' ? 'gdi' : 'auto') : '') + (cfg.transfer === 'full' ? '&full=1' : '');
+    if (tiles) img.open(url + choice + '&tiles=1'); else img.src = url + choice;
   }
   img.addEventListener('load', () => { done(2); if (!lostAt) { still.classList.add('hidden'); if (waiting) wait(''); } if (noDisplay) { noDisplay = false; setStatus(); } });
   // Stream weg: Anzeige fehlt (503) oder Netz unterbrochen – nachfragen und in Ruhe neu verbinden

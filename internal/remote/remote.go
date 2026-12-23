@@ -74,6 +74,7 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, 
 	pct := intParam(q.Get("scale"), 100, 25, 100)
 	mon := intParam(q.Get("mon"), -1, -1, 63)
 	tiles := q.Get("tiles") == "1"
+	full := q.Get("full") == "1" // vom Bediener gewählt: immer ganze Bilder
 	width, height := 0, 0
 	if q.Has("width") || q.Has("height") {
 		width = intParam(q.Get("width"), 0, 0, 4096)
@@ -150,6 +151,9 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, 
 			if tiles {
 				if rects = changedRects(lastOut, out); len(rects) == 0 && !idle {
 					continue
+				}
+				if full && len(rects) > 0 {
+					rects = changedRects(nil, out)
 				}
 			}
 			lastOut = out
