@@ -1,0 +1,162 @@
+package desktop
+
+import (
+	"errors"
+	"image"
+	"net"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// recDesktop zeichnet Eingaben auf.
+type recDesktop struct {
+	mu     sync.Mutex
+	name   string
+	ev     []string
+	secure bool
+	prompt CredentialPrompt
+}
+
+func (d *recDesktop) add(s string) { d.mu.Lock(); d.ev = append(d.ev, s); d.mu.Unlock() }
+func (d *recDesktop) take() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := strings.Join(d.ev, " ")
+	d.ev = nil
+	return s
+}
+func (d *recDesktop) Capture() (*image.RGBA, error) {
+	img := image.NewRGBA(image.Rect(0, 0, 640, 360))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i * len(d.name))
+	}
+	return img, nil
+}
+func (d *recDesktop) MouseMove(x, y int)                { d.add("move") }
+func (d *recDesktop) MouseMovePrimary(x, y int)         { d.add("primary") }
+func (d *recDesktop) Screens() (int, int, int, int)     { return 640, 360, 640, 360 }
+func (d *recDesktop) MouseButton(b int, down bool)      { d.add("button") }
+func (d *recDesktop) Wheel(dx, dy int)                  { d.add("wheel") }
+func (d *recDesktop) Key(vk uint16, down bool)          { d.add("key") }
+func (d *recDesktop) KeyScan(sc uint16, ext, down bool) { d.add("scan") }
+func (d *recDesktop) Unicode(r rune)                    { d.add(string(r)) }
+func (d *recDesktop) SecureAttention() error            { d.add("sas"); return nil }
+func (d *recDesktop) InputDesktopSecure() bool          { d.mu.Lock(); defer d.mu.Unlock(); return d.secure }
+func (d *recDesktop) Shortcut(a []KeyAction) error {
+	d.add("shortcut")
+	if len(a) == 2 {
+		return errors.New("abgelehnt")
+	}
+	return nil
+}
+func (d *recDesktop) CredentialPrompt(a string) (CredentialPrompt, error) {
+	d.add(a)
+	return d.prompt, nil
+}
+func (d *recDesktop) CredentialFill(a, p string) error { d.add(a + "|" + p); return nil }
+
+func use(d interface {
+	Desktop
+	Shortcut([]KeyAction) error
+}) {
+	d.MouseMove(1, 2)
+	d.MouseMovePrimary(1, 2)
+	d.MouseButton(0, true)
+	d.Wheel(0, 120)
+	d.Key(65, true)
+	d.KeyScan(30, false, true)
+	d.Unicode('ß')
+	_ = d.Shortcut(make([]KeyAction, 4))
+}
+
+func TestSecureRoute(t *testing.T) {
+	const all = "move primary button wheel key scan ß shortcut"
+	sock := filepath.Join(t.TempDir(), "s")
+	user := &recDesktop{name: "u"}
+	system := &recDesktop{name: "system", prompt: CredentialPrompt{Kind: "password", Ready: true}}
+	r := newSecureRoute(user, sock, func() uint32 { return 7 })
+
+	use(r)
+	if user.take() != all {
+		t.Fatal("normaler Desktop nicht direkt bedient")
+	}
+	user.secure = true
+	if !r.InputDesktopSecure() || !r.SecureActive() {
+		t.Fatal("ohne Broker muss der gesicherte Desktop als gesperrt gelten")
+	}
+	if _, err := r.Capture(); err == nil {
+		t.Fatal("Bild ohne Broker")
+	}
+
+	start := func(session uint32) net.Listener {
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			_ = serveSecure(ln, system, secureEnv{session: func() uint32 { return session }, sas: func() error { system.add("SAS"); return nil }})
+		}()
+		return ln
+	}
+	wait := func(want bool) {
+		t.Helper()
+		for i := 0; i < 60; i++ {
+			if r.InputDesktopSecure() == !want {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("Broker bereit = %v nicht erreicht", want)
+	}
+	other := start(8) // Broker einer fremden Sitzung wird nicht benutzt
+	time.Sleep(1200 * time.Millisecond)
+	if !r.InputDesktopSecure() {
+		t.Fatal("Broker einer anderen Sitzung akzeptiert")
+	}
+	other.Close()
+	ln := start(7)
+	defer ln.Close()
+	wait(true)
+
+	use(r)
+	if got := system.take(); got != all || user.take() != "" {
+		t.Fatalf("gesicherter Desktop: %q", got)
+	}
+	if err := r.Shortcut(make([]KeyAction, 2)); err == nil || err.Error() != "abgelehnt" {
+		t.Fatalf("Fehler des Brokers verloren: %v", err)
+	}
+	want, _ := system.Capture()
+	for i := 0; i < 3; i++ {
+		time.Sleep(10 * time.Millisecond)
+		img, err := r.Capture()
+		if i == 0 && err != nil { // Verbindung für Bilder wird erst nach der Wartezeit neu aufgebaut
+			time.Sleep(1100 * time.Millisecond)
+			img, err = r.Capture()
+		}
+		if err != nil || img.Rect != want.Rect || string(img.Pix) != string(want.Pix) {
+			t.Fatalf("Bild %d verfälscht: %v", i, err)
+		}
+	}
+	system.take()
+	if err := r.SecureAttention(); err != nil || system.take() != "SAS" {
+		t.Fatal("Strg+Alt+Entf nicht über den Dienst")
+	}
+	if p, err := r.CredentialPrompt(`PC\a`); err != nil || p.Kind != "password" || !p.Ready {
+		t.Fatalf("Abfrage: %+v %v", p, err)
+	}
+	if err := r.CredentialFill(`PC\a`, "geheim"); err != nil || system.take() != `PC\a PC\a|geheim` {
+		t.Fatal("Kennwort nicht beim Broker angekommen")
+	}
+	user.mu.Lock()
+	user.secure = false
+	user.mu.Unlock()
+	if p, _ := r.CredentialPrompt(`PC\a`); p.Kind != "" {
+		t.Fatal("Abfrage ohne gesicherten Desktop")
+	}
+	if err := r.CredentialFill(`PC\a`, "geheim"); err == nil || user.take()+system.take() != "" {
+		t.Fatal("Kennwort ohne gesicherten Desktop weitergegeben")
+	}
+}

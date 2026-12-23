@@ -64,7 +64,7 @@ Ist jemand angemeldet, hält der Dienst statt des Anmeldebildschirm-Agenten eine
 
 | Thema | Umsetzung |
 |---|---|
-| Zugang zum Broker | nur über einen Unix-Socket in `Program Files\\remotelyOxygen Service\\data`, den nur SYSTEM und Administratoren öffnen dürfen. Programme ohne erhöhte Rechte können darüber keine UAC-Abfrage bestätigen. |
+| Zugang zum Broker | nur über einen Unix-Socket in `Program Files\remotelyOxygen Service\data`, den nur SYSTEM und Administratoren öffnen dürfen. Programme ohne erhöhte Rechte können darüber keine UAC-Abfrage bestätigen. |
 | Wer darf bedienen | nur die Rolle `admin`. Gäste mit Eingaberecht sind auf dem gesicherten Desktop gesperrt. |
 | Anmeldeangebot | erkennt der Broker ein Kennwortfeld von Windows (`LogonUI.exe`, `consent.exe`, `CredentialUIBroker.exe` aus System32), bietet die Fernsteuerung die Anmeldung mit dem eigenen Windows-Konto an. |
 | Kennwort | bleibt nur im Arbeitsspeicher des Browser-Tabs, bis zum Abmelden, Ablauf, Neuladen oder Schließen. Der Agent bekommt es erst beim Klick, prüft es, tippt es ein und vergisst es. Es steht in keiner Datei und in keinem Protokoll. |

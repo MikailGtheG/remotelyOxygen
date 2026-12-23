@@ -46,7 +46,6 @@ type uiElement struct {
 	usable   bool // eingeschaltet und sichtbar
 	process  string
 	x, y     int // Mittelpunkt auf dem Bildschirm
-	index    int
 }
 
 // promptView: ausgewertete Kennwortabfrage. Felder sind Indizes in die Elementliste, -1 = nicht vorhanden.

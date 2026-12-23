@@ -57,7 +57,7 @@ func (o *comObj) obj(i int, args ...uintptr) (*comObj, error) {
 		return nil, err
 	}
 	if out == nil {
-		return nil, errors.New("UI-Automatisierung: kein Element")
+		return nil, errNoElement
 	}
 	return out, nil
 }
@@ -88,6 +88,8 @@ const (
 	arrLen, arrGet                                           = 3, 4
 	treeDescendants                                  uintptr = 4
 )
+
+var errNoElement = errors.New("UI-Automatisierung: kein Element")
 
 type uiSession struct {
 	auto  *comObj
@@ -158,12 +160,19 @@ func (s *uiSession) load() error {
 		return err
 	}
 	defer root.release()
+	return s.loadFrom(root)
+}
+
+func (s *uiSession) loadFrom(root *comObj) error {
 	cond, err := s.auto.obj(uiaControlView)
 	if err != nil {
 		return err
 	}
 	defer cond.release()
 	arr, err := root.obj(elFindAll, treeDescendants, uintptr(unsafe.Pointer(cond)))
+	if err == errNoElement { // nichts zu sehen, z. B. zwischen zwei Bildschirmen
+		return nil
+	}
 	if err != nil {
 		return err
 	}

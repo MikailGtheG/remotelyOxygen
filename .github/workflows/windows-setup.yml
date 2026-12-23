@@ -9,6 +9,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: windows-setup-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   legacy-setup:
     runs-on: ubuntu-24.04
@@ -222,6 +225,7 @@ jobs:
   # Der Anmeldebildschirm lässt sich nur auf einer eigenen Maschine prüfen: Die Konsolensitzung wird getrennt.
   anmeldebildschirm:
     needs: setup
+    if: github.event_name != 'push' # im PR geprüft, auf main nicht noch einmal (Windows-Minuten zählen doppelt)
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

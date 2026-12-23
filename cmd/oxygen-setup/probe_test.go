@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
@@ -69,11 +68,15 @@ func TestProbePinsCertificate(t *testing.T) {
 	if err := checkConsole(dir, serve(t, agentDir(t), 200), time.Second); err != errWrongCert {
 		t.Fatalf("fremdes Zertifikat nicht erkannt: %v", err)
 	}
-	// nichts lauscht
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	if err := checkConsole(dir, port, time.Second); err == nil || err == errWrongCert {
-		t.Fatalf("freier Port %s als Agent erkannt: %v", strconv.Itoa(port), err)
+	// nichts lauscht. Den freigegebenen Port kann gleich ein anderer Test belegen, deshalb mehrere Versuche.
+	var err error
+	for i := 0; i < 5; i++ {
+		ln, _ := net.Listen("tcp", "127.0.0.1:0")
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		if err = checkConsole(dir, port, time.Second); err != nil && err != errWrongCert {
+			return
+		}
 	}
+	t.Fatalf("freier Port als Agent erkannt: %v", err)
 }
