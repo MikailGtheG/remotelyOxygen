@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.5.2",
+  "channel": "stable",
+  "published": "2026-12-23T16:15:21Z",
+  "rollout": 100,
+  "notes": "# remotelyOxygen 0.5.2\n\n- Fernsteuerung: Der Browser zeichnet den Mauszeiger selbst, er folgt der Hand ohne Verzögerung.\n- Eingaben warten nicht mehr auf die Bildschirmaufnahme; gestaute Mausbewegungen werden zusammengefasst.\n- Das Bild reagiert sofort auf Eingaben und wird auf mehreren Kernen kodiert.\n- Neue Skalierung „Auflösung anpassen“: Der Rechner folgt der Fenstergröße.\n- Klickposition: Abweichung um einen Bildpunkt behoben.\n- Standard-Bildrate 30. Bereits gespeicherte Einstellungen bleiben, änderbar unter „Optionen“.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "91e26dc7ab72c6a7eb0768ce97fc2ffeee060f980b9987b97ac675d5c73059d8",
+      "size": 9687188
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "5c92535672b2b6e572bb88a0bc95ddaf89e9016e102e09cbecf1429103a97e2c",
+      "size": 9240724
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "fddbb625938bdd969370c6a97ab9a8c5f9e22d7cbb738d1b11629a588ec34d2b",
+      "size": 10586112
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "069d20144cea1dc567f679fdf2e77cfe60f0623824d472da3df250408be2051d",
+      "size": 9858560
+    }
+  }
+}
