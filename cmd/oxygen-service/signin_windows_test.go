@@ -53,6 +53,10 @@ func TestSignInScreen(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	send(map[string]any{"t": "m", "x": 200, "y": 600, "iw": 1024, "ih": 768})
+	time.Sleep(time.Second)
+	moved := c.frame()
+	t.Logf("nach Mausbewegung geändert: %.4f", changed(first, moved))
 	send(map[string]any{"t": "sk", "s": "{CAD}"})
 	time.Sleep(4 * time.Second)
 	second := c.frame()
@@ -188,7 +192,25 @@ func (c *web) input() *socket {
 	if !strings.Contains(line, "101") {
 		c.t.Fatalf("WebSocket: %s", line)
 	}
-	go func() { _, _ = io.Copy(io.Discard, br) }()
+	go func() { // Meldungen des Agenten im Klartext (Fehler, sicherer Desktop)
+		for {
+			var h [2]byte
+			if _, err := io.ReadFull(br, h[:]); err != nil {
+				return
+			}
+			n := int(h[1] & 127)
+			if n == 126 {
+				var l [2]byte
+				_, _ = io.ReadFull(br, l[:])
+				n = int(binary.BigEndian.Uint16(l[:]))
+			}
+			b := make([]byte, n)
+			_, _ = io.ReadFull(br, b)
+			if strings.Contains(string(b), `"err"`) || strings.Contains(string(b), `"secure"`) {
+				fmt.Printf("Agent: %s\n", b)
+			}
+		}
+	}()
 	return &socket{conn}
 }
 

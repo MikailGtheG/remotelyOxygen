@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unsafe"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/winsession"
 )
 
 type serviceStatus struct {
@@ -99,6 +101,7 @@ func run(argc, argv uintptr) uintptr {
 		setState.Call(handle, uintptr(unsafe.Pointer(&s)))
 	}
 	report(serviceStatus{state: 4, controls: 0x85}) // STOP, SHUTDOWN, SESSIONCHANGE
+	go winsession.ServeSAS()
 	var gate signIn
 	gate.check() // vor den Aufgaben: am Anmeldebildschirm zählt jede Sekunde
 	tasks("/Run")

@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/winsession"
 )
 
 var (
@@ -405,11 +407,11 @@ func (d *winDesktop) Unicode(r rune) {
 // SecureAttention: SendSAS funktioniert nur, wenn die Richtlinie "Software-SAS generieren"
 // (HKLM\...\Policies\System\SoftwareSASGeneration = 3) das für Anwendungen erlaubt.
 func (d *winDesktop) SecureAttention() error {
+	if SignIn {
+		return winsession.RequestSAS()
+	}
 	if procSendSAS.Find() != nil {
 		return errors.New("Strg+Alt+Entf wird auf diesem System nicht unterstützt (sas.dll fehlt)")
-	}
-	if SignIn {
-		return sasAsService()
 	}
 	procSendSAS.Call(1) // AsUser = TRUE
 	return nil
