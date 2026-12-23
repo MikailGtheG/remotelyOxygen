@@ -27,10 +27,16 @@ func startSignIn(data, state string) error {
 	if !winsession.IsSystem() {
 		return errors.New("nur für den Startdienst")
 	}
-	// Konfiguration und Zertifikat nur lesen, niemals anlegen
-	for _, f := range []string{"config.json"} {
-		if _, err := os.Stat(filepath.Join(data, f)); err != nil {
+	// Konfiguration und Zertifikat nur lesen, niemals anlegen: Der Benutzer hat im Datenordner Schreibrechte,
+	// SYSTEM darf dort nichts erzeugen (EnsureCert würde fehlende Schlüssel sonst als SYSTEM schreiben).
+	// Nur echte Dateien, keine Verknüpfungen.
+	for _, f := range []string{"config.json", "cert.pem", "key.pem"} {
+		fi, err := os.Lstat(filepath.Join(data, f))
+		if err != nil {
 			return fmt.Errorf("noch nicht eingerichtet: %w", err)
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s ist keine gewöhnliche Datei", f)
 		}
 	}
 	if err := os.MkdirAll(state, 0o700); err != nil {
