@@ -192,6 +192,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 		feat["displayAvailable"] = s.remote.Available()
 		feat["modes"] = s.remote.CanChangeMode()
 		feat["cursor"] = s.remote.HasPointer()
+		feat["tiles"] = true // Bildstrom nur mit geänderten Bereichen
+		if method, ok := s.remote.CaptureMethod(); ok && sess.Role == config.RoleAdmin {
+			feat["capture"] = method
+		}
 	}
 	writeJSON(w, map[string]any{"name": sess.Name, "source": sess.Source, "role": sess.Role, "csrf": sess.CSRF, "chatPeer": chatPeer(sess),
 		"version": s.o.Version, "features": feat})
@@ -241,6 +245,9 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 	stop := context.AfterFunc(sess.Context(), cancel)
 	defer stop()
 	s.lookupHost(sess.ID, clientIP(r))
+	if sess.Role == config.RoleAdmin {
+		s.remote.SelectCapture(r.URL.Query().Get("capture"))
+	}
 	s.remote.Stream(w, r.WithContext(ctx), sess.ID, s.viewerFor(sess, r))
 }
 

@@ -71,14 +71,14 @@ def main():
             check(page.evaluate("() => document.querySelector('.remote') === window.oxyRoot"), "Ansicht bleibt stehen")
             check(page.locator("#nav a[data-view=remote].active").count() == 1 and page.url.endswith("#/remote"), "Menü zeigt die Fernsteuerung")
             check(page.locator(".securebar:not(.hidden)").count() == 0, "Hinweis auf den Anmeldebildschirm weg")
-            page.wait_for_function("() => document.querySelector('img.screen').naturalWidth > 0 && document.querySelector('canvas.still').classList.contains('hidden')")
+            page.wait_for_function("() => document.querySelector('.screen').naturalWidth > 0 && document.querySelector('canvas.still').classList.contains('hidden')")
             check(page.locator(".dot.ok").count() == 1 or page.wait_for_selector(".dot.ok") is not None, "Bild und Eingabe laufen weiter")
-            page.click("img.screen")
+            page.click(".screen")
 
             # Remotedesktop übernimmt die Sitzung und gibt sie zurück
             user.send_signal(signal.SIGUSR2)
             page.wait_for_selector(".securebar:not(.hidden):has-text('Remotedesktop')", timeout=3000)
-            page.wait_for_function("() => { const i = document.querySelector('img.screen'); return Math.abs(i.clientWidth / i.clientHeight - 4 / 3) < 0.02; }", timeout=5000)
+            page.wait_for_function("() => { const i = document.querySelector('.screen'); return Math.abs(i.clientWidth / i.clientHeight - 4 / 3) < 0.02; }", timeout=5000)
             check(True, "Bildmaße folgen dem Bildschirm am Gerät")
             check(page.locator(".dot.ok").count() == 1, "weiter bedienbar")
             page.screenshot(path=os.path.join(ROOT, "test", "e2e_away.png"))

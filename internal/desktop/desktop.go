@@ -82,6 +82,12 @@ type Desktop interface {
 	InputDesktopSecure() bool
 }
 
+// CaptureSelector ist optional: Desktops mit mehreren Aufnahmeverfahren (Windows: DXGI oder GDI).
+type CaptureSelector interface {
+	SetGDI(only bool)      // true: immer GDI, false: DXGI, wo es geht
+	CaptureMethod() string // zuletzt benutztes Verfahren: "DXGI", "GDI" oder leer
+}
+
 // Capturer teilt sich Aufnahmen zwischen allen Clients, damit mehrere Viewer nicht
 // mehrfach pro Frame den Bildschirm abgreifen.
 type Capturer struct {

@@ -40,13 +40,24 @@ func WithSecure(d Desktop, socket string) Desktop {
 
 var errAway = errors.New("Erst möglich, wenn die Windows-Sitzung wieder am Rechner geöffnet ist")
 
-func (d *secureDesktop) Away() bool                         { return d.r.Away() }
-func (d *secureDesktop) Blocked() string                    { return d.r.Blocked() }
-func (d *secureDesktop) Screens() (int, int, int, int)      { return d.r.Screens() }
-func (d *secureDesktop) Monitors() []Monitor                { return d.r.Monitors() }
-func (d *secureDesktop) SecureActive() bool                 { return d.r.SecureActive() }
-func (d *secureDesktop) InputDesktopSecure() bool           { return d.r.InputDesktopSecure() }
-func (d *secureDesktop) Capture() (*image.RGBA, error)      { return d.r.Capture() }
+func (d *secureDesktop) Away() bool                    { return d.r.Away() }
+func (d *secureDesktop) Blocked() string               { return d.r.Blocked() }
+func (d *secureDesktop) Screens() (int, int, int, int) { return d.r.Screens() }
+func (d *secureDesktop) Monitors() []Monitor           { return d.r.Monitors() }
+func (d *secureDesktop) SecureActive() bool            { return d.r.SecureActive() }
+func (d *secureDesktop) InputDesktopSecure() bool      { return d.r.InputDesktopSecure() }
+func (d *secureDesktop) Capture() (*image.RGBA, error) { return d.r.Capture() }
+func (d *secureDesktop) SetGDI(only bool) {
+	if s, ok := d.r.local.(CaptureSelector); ok {
+		s.SetGDI(only)
+	}
+}
+func (d *secureDesktop) CaptureMethod() string {
+	if s, ok := d.r.local.(CaptureSelector); ok {
+		return s.CaptureMethod()
+	}
+	return ""
+}
 func (d *secureDesktop) Cursor() (Cursor, error)            { return d.r.Cursor() }
 func (d *secureDesktop) MouseMove(x, y int)                 { d.r.MouseMove(x, y) }
 func (d *secureDesktop) MouseMovePrimary(x, y int)          { d.r.MouseMovePrimary(x, y) }

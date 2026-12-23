@@ -214,13 +214,13 @@ td .acts button.x:hover { background: var(--silver-1); color: var(--err); }
 /* Bild und Zeichenfläche liegen deckungsgleich im Rahmen; die Größe setzt remote.js je nach Skalierung */
 .frame { position: relative; flex: none; box-shadow: 0 0 0 1px #000, 0 8px 30px rgba(0,0,0,.5); }
 .remote.fs .frame { box-shadow: none; }
-img.screen { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; cursor: default; }
-img.screen:focus { outline: 2px solid var(--blue); outline-offset: -2px; }
-.remote.fs img.screen:focus { outline: 0; }
+.screen { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; cursor: default; }
+.screen:focus { outline: 2px solid var(--blue); outline-offset: -2px; }
+.remote.fs .screen:focus { outline: 0; }
 canvas.ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 canvas.ghost { position: absolute; left: 0; top: 0; pointer-events: none; }
 canvas.still { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; } /* letztes Bild während einer Unterbrechung */
-.stage.lens-on img.screen, .stage.drawing img.screen { cursor: crosshair; }
+.stage.lens-on .screen, .stage.drawing .screen { cursor: crosshair; }
 .nodisplay { margin: auto; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: var(--s2); text-align: center; color: #cfcfcf; font-size: 13px; }
 .nodisplay b { color: #f0f0f0; font-size: 15px; font-weight: 600; }
 .nodisplay svg.i { width: 32px; height: 32px; color: #8a8a8a; }

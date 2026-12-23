@@ -82,6 +82,7 @@ jobs:
           cache: false
       - run: go test -run "^TestWindowsDrive$" ./internal/files
       - run: go test -timeout 120s ./internal/auth ./internal/web ./internal/update ./internal/desktop ./internal/sys ./internal/term ./internal/winsession
+      - run: go test -count=1 -timeout 60s -v -run "^TestDXGICapture$" ./internal/desktop
       # Tastengriffe gegen die echte Windows-Shell, danach Chatfenster und Hinweis als Bild
       - name: Tastengriffe und lokale Fenster
         shell: pwsh

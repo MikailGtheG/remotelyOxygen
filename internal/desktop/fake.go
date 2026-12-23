@@ -17,6 +17,7 @@ import (
 )
 
 type FakeDesktop struct {
+	gdi     atomic.Bool
 	mu      sync.Mutex
 	W, H    int // virtueller Desktop
 	PW, PH  int // Hauptbildschirm (links oben im virtuellen Desktop)
@@ -278,4 +279,13 @@ func (f *FakeDesktop) CredentialFill(account, password string) error {
 	f.log("signin %s", account)
 	f.prompt = CredentialPrompt{}
 	return nil
+}
+
+func (f *FakeDesktop) SetGDI(only bool) { f.gdi.Store(only) }
+
+func (f *FakeDesktop) CaptureMethod() string {
+	if f.gdi.Load() {
+		return "GDI"
+	}
+	return "DXGI"
 }
