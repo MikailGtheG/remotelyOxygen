@@ -45,6 +45,12 @@ func (o *comObj) call(i int, args ...uintptr) error {
 	return nil
 }
 
+// onHeap legt Ausgabewerte für Windows auf den Heap. Auf dem Stapel könnte Go sie während des Aufrufs verschieben,
+// weil die Adresse als Zahl übergeben wird.
+//
+//go:noinline
+func onHeap[T any]() *T { return new(T) }
+
 func (o *comObj) release() {
 	if o != nil {
 		_, _, _ = syscall.SyscallN(o.vt[2], uintptr(unsafe.Pointer(o)))
@@ -52,29 +58,30 @@ func (o *comObj) release() {
 }
 
 func (o *comObj) obj(i int, args ...uintptr) (*comObj, error) {
-	var out *comObj
-	if err := o.call(i, append(args, uintptr(unsafe.Pointer(&out)))...); err != nil {
+	out := onHeap[*comObj]()
+	if err := o.call(i, append(args, uintptr(unsafe.Pointer(out)))...); err != nil {
 		return nil, err
 	}
-	if out == nil {
+	if *out == nil {
 		return nil, errNoElement
 	}
-	return out, nil
+	return *out, nil
 }
 
 func (o *comObj) num(i int) int {
-	var v int32
-	if o.call(i, uintptr(unsafe.Pointer(&v))) != nil {
+	v := onHeap[int32]()
+	if o.call(i, uintptr(unsafe.Pointer(v))) != nil {
 		return 0
 	}
-	return int(v)
+	return int(*v)
 }
 
 func (o *comObj) str(i int) string {
-	var p *uint16
-	if o.call(i, uintptr(unsafe.Pointer(&p))) != nil || p == nil {
+	out := onHeap[*uint16]()
+	if o.call(i, uintptr(unsafe.Pointer(out))) != nil || *out == nil {
 		return ""
 	}
+	p := *out
 	defer procSysFreeString.Call(uintptr(unsafe.Pointer(p)))
 	n, _, _ := procSysStringLen.Call(uintptr(unsafe.Pointer(p)))
 	return syscall.UTF16ToString(unsafe.Slice(p, min(int(n), 512)))
@@ -83,7 +90,7 @@ func (o *comObj) str(i int) string {
 // Positionen in den Methodentabellen
 const (
 	uiaRoot, uiaFocused, uiaControlView                               = 5, 8, 18
-	elSetFocus, elFindAll, elPID, elType, elName                      = 3, 6, 20, 21, 23
+	elSetFocus, elFindAll, elValue, elPID, elType, elName             = 3, 6, 10, 20, 21, 23
 	elFocus, elEnabled, elID, elPassword, elOffscreen, elRect         = 26, 28, 29, 35, 38, 43
 	arrLen, arrGet                                                    = 3, 4
 	treeDescendants                                           uintptr = 4
@@ -147,13 +154,13 @@ func (s *uiSession) read(o *comObj, names map[int]string) uiElement {
 	if _, ok := names[pid]; !ok {
 		names[pid] = processName(pid)
 	}
-	var r [4]int32
-	_ = o.call(elRect, uintptr(unsafe.Pointer(&r)))
+	r := onHeap[[4]int32]()
+	_ = o.call(elRect, uintptr(unsafe.Pointer(r)))
 	enabled, off, focus := o.num(elEnabled) != 0, o.num(elOffscreen) != 0, o.num(elFocus) != 0
 	area := r[2] > r[0] && r[3] > r[1]
 	return uiElement{name: o.str(elName), id: o.str(elID), kind: o.num(elType), password: o.num(elPassword) != 0,
 		usable:  enabled && area && (!off || focus),
-		state:   fmt.Sprintf("aktiv=%v verdeckt=%v fokus=%v %v", enabled, off, focus, r),
+		state:   fmt.Sprintf("aktiv=%v verdeckt=%v fokus=%v %v", enabled, off, focus, *r),
 		process: names[pid], x: int(r[0]+r[2]) / 2, y: int(r[1]+r[3]) / 2}
 }
 
@@ -190,6 +197,25 @@ func (s *uiSession) loadFrom(root *comObj) error {
 		}
 	}
 	return nil
+}
+
+// variant entspricht VARIANT auf 64-Bit-Windows.
+type variant struct {
+	vt  uint16
+	_   [3]uint16
+	ptr *uint16
+	_   uintptr
+}
+
+// value liest den Inhalt eines Eingabefelds (UIA_ValueValuePropertyId).
+func (o *comObj) value() string {
+	v := onHeap[variant]()
+	if o.call(elValue, 30045, uintptr(unsafe.Pointer(v))) != nil || v.vt != 8 || v.ptr == nil { // VT_BSTR
+		return ""
+	}
+	defer procSysFreeString.Call(uintptr(unsafe.Pointer(v.ptr)))
+	n, _, _ := procSysStringLen.Call(uintptr(unsafe.Pointer(v.ptr)))
+	return syscall.UTF16ToString(unsafe.Slice(v.ptr, min(int(n), 512)))
 }
 
 // focusedPassword: Der Tastaturfokus liegt auf einem Kennwortfeld eines Windows-Anmeldedialogs.

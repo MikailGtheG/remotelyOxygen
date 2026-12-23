@@ -59,6 +59,10 @@ func TestSignInScreen(t *testing.T) {
 	show(t, "Kennwortabfrage", c.frame())
 	c.confirm(pass)
 	start := time.Now()
+	time.Sleep(time.Second)
+	if c.refresh() == 200 && c.signIn {
+		show(t, "nach der Bestätigung", c.frame())
+	}
 	// Dieselbe Browsersitzung läuft beim Agenten des Benutzers weiter, ohne neue Anmeldung
 	n, down := c, time.Time{}
 	var gap time.Duration

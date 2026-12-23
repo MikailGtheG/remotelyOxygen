@@ -138,7 +138,21 @@ func (d *winDesktop) CredentialFill(account, password string) error {
 			if s.focusedPassword() { // nie einen Kontonamen ins falsche Feld schreiben
 				return errors.New("Das Feld für den Benutzernamen nimmt keine Eingabe an")
 			}
-			write(account)
+			// Die Tastendrücke wirken verzögert. Erst weitergehen, wenn der Name vollständig im Feld steht, sonst
+			// landet sein Ende im Kennwortfeld.
+			for try := 0; ; try++ {
+				write(account)
+				end := time.Now().Add(2 * time.Second)
+				for s.items[v.user].value() != account && time.Now().Before(end) {
+					time.Sleep(30 * time.Millisecond)
+				}
+				if s.items[v.user].value() == account {
+					break
+				}
+				if try == 1 {
+					return errors.New("Windows hat den Benutzernamen nicht vollständig übernommen")
+				}
+			}
 		}
 		if err := s.items[v.password].call(elSetFocus); err != nil {
 			return err
@@ -150,6 +164,16 @@ func (d *winDesktop) CredentialFill(account, password string) error {
 		write(password)
 		d.Key(0x0D, true)
 		d.Key(0x0D, false)
+		time.Sleep(1500 * time.Millisecond)
+		if s.load() == nil { // Lehnt Windows ab, steht hier der Grund
+			var said []string
+			for _, e := range s.list {
+				if e.usable && e.kind == uiText && e.name != "" && promptHosts[strings.ToLower(e.process)] {
+					said = append(said, e.name)
+				}
+			}
+			log.Printf("Nach der Anmeldung zeigt Windows: %q", said)
+		}
 		return nil
 	})
 }
