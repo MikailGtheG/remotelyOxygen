@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.5.4",
+  "channel": "stable",
+  "published": "2026-12-23T17:21:27Z",
+  "rollout": 100,
+  "notes": "# remotelyOxygen 0.5.4\n\n- DXGI-Aufnahme blieb bei ruhigem Bildschirm auf GDI hängen („noch kein Bild“). Die Verbindung bleibt jetzt offen, bis das erste Bild kommt.\n- Ruhige zweite Monitore verhindern DXGI nicht mehr.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "04ccdcdeb39d23c16400b0d78174237f482d473f53ca24efc683f2cfa9183374",
+      "size": 9699476
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "ee892060d345b062cf9975e3365397d4e6a9e2f1d9fff1999be096e8e05bcb22",
+      "size": 9240724
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "042d15da0da3269cf0c0b10fc7b7cab197fd21a8c2217a7aad714abc526af648",
+      "size": 10631168
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "d10a4dff386446c97b4cb618e5c50516ba4e0c852c0b42962f8236ea0dcb6ff0",
+      "size": 9900032
+    }
+  }
+}
