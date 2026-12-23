@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -42,12 +43,30 @@ func TestLocalWindows(t *testing.T) {
 	_, _ = hub.SendPeer("#a1b2c3 · Anna · PC-ANNA", "Hallo, ich sehe mir kurz den Drucker an. Dauert etwa 5 Minuten.", "a1b2c3")
 	_, _ = hub.SendLocal("Danke! Er zeigt seit heute Morgen ein rotes Licht und druckt nur noch halbe Seiten.")
 	_, _ = hub.SendPeer("#d4e5f6 · Ben · PC-BEN", "Ich übernehme den Treiber.", "d4e5f6")
+	_, _ = hub.SendPeer("#d4e5f6 · Ben · PC-BEN", "{\\rtf1 bleibt Text}", "d4e5f6")
 	c.open(true)
+	buf := make([]uint16, 4096)
+	procGetWindowText.Call(c.hist, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if !strings.Contains(syscall.UTF16ToString(buf), "{\\rtf1 bleibt Text}") {
+		t.Fatalf("Nachricht als RTF gedeutet: %q", syscall.UTF16ToString(buf))
+	}
 	b := accessBanner{user: u, gdi: syscall.NewLazyDLL("gdi32.dll"), hwnd: hwnd, icon: icon}
+	var original uintptr
+	proc := syscall.NewCallback(func(h, m, w, l uintptr) uintptr {
+		switch {
+		case m == 0xf:
+			b.paint()
+			return 0
+		case m == 0x138 && l == b.button:
+			return b.closeColors(w)
+		}
+		r, _, _ := u.NewProc("CallWindowProcW").Call(original, h, m, w, l)
+		return r
+	})
+	original, _, _ = u.NewProc("SetWindowLongPtrW").Call(hwnd, ^uintptr(3), proc)
 	b.init()
 	defer b.close()
 	b.update("Fernzugriff aktiv (2): admin · #a1b2c3, admin · #d4e5f6")
-	b.paint() // im Betrieb zeichnet der Infobereich bei WM_PAINT
 	var msg [64]byte
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		for {

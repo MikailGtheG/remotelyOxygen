@@ -21,18 +21,21 @@ func TestShortcutsReachShell(t *testing.T) {
 	}
 	w := d.(*winDesktop)
 	find := user32.NewProc("FindWindowW")
-	class := func(name string) uintptr {
-		p, _ := syscall.UTF16PtrFromString(name)
-		h, _, _ := find.Call(uintptr(unsafe.Pointer(p)), 0)
+	window := func(class, title string) uintptr {
+		c, _ := syscall.UTF16PtrFromString(class)
+		var n *uint16
+		if title != "" {
+			n, _ = syscall.UTF16PtrFromString(title)
+		}
+		h, _, _ := find.Call(uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(n)))
 		return h
 	}
-	for _, c := range []struct{ keys, class, closeKeys string }{
-		{"#e", "CabinetWClass", "%{F4}"}, // Explorer
-		{"#r", "#32770", "{ESC}"},        // Ausführen
+	for _, c := range []struct{ keys, class, title, closeKeys string }{
+		{"#e", "CabinetWClass", "", "%{F4}"}, // Explorer
+		{"#r", "#32770", "Run", "{ESC}"},     // Ausführen (englisches Windows)
 	} {
-		if class(c.class) != 0 {
-			t.Logf("%s: Fenster war schon offen", c.class)
-			continue
+		if window(c.class, c.title) != 0 {
+			t.Fatalf("%s: Fenster war schon offen", c.class)
 		}
 		acts, err := ParseKeys(c.keys, true)
 		if err != nil {
@@ -44,7 +47,7 @@ func TestShortcutsReachShell(t *testing.T) {
 		ok := false
 		for i := 0; i < 60 && !ok; i++ {
 			time.Sleep(250 * time.Millisecond)
-			ok = class(c.class) != 0
+			ok = window(c.class, c.title) != 0
 		}
 		if !ok {
 			t.Errorf("%s öffnet kein Fenster %s", c.keys, c.class)

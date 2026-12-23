@@ -42,6 +42,15 @@ func (b *accessBanner) init() {
 		1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Segoe UI"))))
 }
 
+// closeColors: helles × auf dem dunklen Hinweis (WM_CTLCOLORSTATIC des Schließen-Felds).
+func (b *accessBanner) closeColors(dc uintptr) uintptr {
+	b.gdi.NewProc("SetTextColor").Call(dc, 0xf3f3f3)
+	b.gdi.NewProc("SetBkColor").Call(dc, 0x202020)
+	b.gdi.NewProc("SetDCBrushColor").Call(dc, 0x202020)
+	br, _, _ := b.gdi.NewProc("GetStockObject").Call(18) // DC_BRUSH
+	return br
+}
+
 func (b *accessBanner) close() {
 	if b.button != 0 {
 		b.user.NewProc("DestroyWindow").Call(b.button)
