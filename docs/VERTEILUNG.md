@@ -28,6 +28,9 @@ geändert wird.
 nimmt dann das gerade an der Konsole angemeldete Konto. Ist niemand angemeldet, `/USER=` angeben, sonst endet
 das Setup mit Code 7.
 
+Mit `/USER=` gelingt die Installation auch, wenn niemand angemeldet ist: Der Anmeldebildschirm ist danach sofort
+fernsteuerbar, alle weiteren Funktionen folgen, sobald sich dieses Konto anmeldet.
+
 ## Rückgabecodes
 
 | Code | Bedeutung |

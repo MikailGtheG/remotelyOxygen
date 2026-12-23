@@ -288,3 +288,19 @@ jobs:
           if ($rc) { throw 'Ablauf am Anmeldebildschirm fehlgeschlagen' }
           if (Get-Process oxygen-agent -IncludeUserName | Where-Object UserName -match 'SYSTEM$') { throw 'SYSTEM-Agent läuft nach der Anmeldung weiter' }
           Get-Content "$state\audit.log"
+          # Rückweg: Nach dem Abmelden muss der Anmeldebildschirm wieder erreichbar sein
+          $id = (Get-Process oxygen-agent -IncludeUserName | Where-Object UserName -match 'oxytest$' | Select-Object -First 1).SessionId
+          logoff $id
+          $back = $null
+          for ($i = 0; !$back -and $i -lt 90; $i++) {
+            Start-Sleep 1
+            $gate = Get-Process oxygen-agent -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -match 'SYSTEM$'
+            if ($gate) { $back = Get-NetTCPConnection -LocalPort 24443 -State Listen -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $gate.Id }
+          }
+          if (!$back) { Show-State; throw 'Nach dem Abmelden kein Agent am Anmeldebildschirm' }
+          Write-Host "Nach dem Abmelden wieder erreichbar (${i} s)"
+          # Dienst beenden: Auch der SYSTEM-Agent muss weg sein
+          Stop-Service remotelyOxygen
+          Start-Sleep 1
+          if (Get-Process oxygen-agent -ErrorAction SilentlyContinue) { throw 'Agent läuft nach dem Dienststopp weiter' }
+          exit 0 # „query session“ hinterlässt sonst seinen eigenen Rückgabewert
