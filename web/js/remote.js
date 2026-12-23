@@ -497,10 +497,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
     h('li', { class: 'done' }, h('span', { class: 'ck' }, '✓'), 'Bei Windows angemeldet'),
     h('li', {}, h('span', { class: 'ck' }, '✓'), 'Desktop laden'),
     h('li', {}, h('span', { class: 'ck' }, '✓'), 'Fernsteuerung fortsetzen'));
-  const waitBox = h('div', { class: 'connect hidden' }, h('div', { class: 'box', role: 'status' },
+  const waitBox = h('div', { class: 'connect' }, h('div', { class: 'box', role: 'status' },
     h('div', { class: 'box-h' }, h('img', { src: '/img/logo-32.png', alt: '' }), 'remotelyOxygen'),
     h('div', { class: 'box-b' }, h('div', { class: 'title' }, waitTitle, h('b', {}, host)), h('div', { class: 'spin' }), h('div', {}, waitSteps, waitText))));
-  stage.append(waitBox);
   // kind: 'logon' = Windows lädt den Desktop, 'lost' = Rechner antwortet nicht, '' = verbunden
   function wait(kind) {
     if (kind === waiting) return;
@@ -509,7 +508,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
       try { still.getContext('2d').drawImage(img, 0, 0); still.classList.remove('hidden'); } catch (_) { /* kein Bild */ }
     }
     waiting = kind;
-    waitBox.classList.toggle('hidden', !kind);
+    if (kind) stage.append(waitBox); else waitBox.remove();
     waitSteps.classList.toggle('hidden', kind !== 'logon');
     waitTitle.textContent = kind === 'logon' ? 'Windows-Anmeldung' : 'Verbindung unterbrochen';
     waitText.textContent = kind === 'lost' ? 'Der Rechner antwortet gerade nicht. Die Fernsteuerung geht weiter, sobald er wieder erreichbar ist.' : '';
