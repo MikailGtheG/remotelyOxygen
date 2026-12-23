@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -535,7 +536,10 @@ func swap(exe, src, want string) error {
 		os.Remove(next)
 		return err
 	}
-	_ = os.Remove(old)
+	if err := clearOld(exe); err != nil {
+		os.Remove(next)
+		return err
+	}
 	if err := os.Rename(exe, old); err != nil {
 		os.Remove(next)
 		return err
@@ -545,6 +549,26 @@ func swap(exe, src, want string) error {
 		return err
 	}
 	return nil
+}
+
+// clearOld macht den Namen .old frei. Der Oxygen-Helfer läuft aus derselben Programmdatei und kann nach
+// einem Update noch die vorige Fassung ausführen. Windows lässt eine laufende Datei nicht löschen oder
+// überschreiben, wohl aber umbenennen. Solche Reste (.old-…) räumt ein späterer Aufruf weg.
+func clearOld(exe string) error {
+	dir, prefix := filepath.Dir(exe), filepath.Base(exe)+".old-"
+	if list, err := os.ReadDir(dir); err == nil {
+		for _, e := range list {
+			if strings.HasPrefix(e.Name(), prefix) && e.Type().IsRegular() {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	old := exe + ".old"
+	err := os.Remove(old)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return os.Rename(old, old+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
 }
 
 func (u *Updater) history(to, result, detail string) {
@@ -618,7 +642,7 @@ func (u *Updater) Commit() {
 		return
 	}
 	u.mu.Unlock()
-	_ = os.Remove(p.Exe + ".old")
+	_ = clearOld(p.Exe)
 	_ = os.Remove(p.Exe + ".bad")
 	u.Audit("update.committed", map[string]string{"from": p.From, "to": p.To})
 }

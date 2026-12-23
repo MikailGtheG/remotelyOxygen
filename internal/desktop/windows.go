@@ -7,12 +7,15 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"strings"
 	"sync"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/winsession"
 )
 
 var (
@@ -40,6 +43,7 @@ var (
 	procSendSAS                       = sasDLL.NewProc("SendSAS")
 	procOpenInputDesktop              = user32.NewProc("OpenInputDesktop")
 	procCloseDesktop                  = user32.NewProc("CloseDesktop")
+	procLockWorkStation               = user32.NewProc("LockWorkStation")
 	procGetUserObjectInformationW     = user32.NewProc("GetUserObjectInformationW")
 )
 
@@ -354,6 +358,12 @@ func (d *winDesktop) Shortcut(actions []KeyAction) error {
 	if len(actions) == 0 {
 		return nil
 	}
+	if IsLock(actions) {
+		if r, _, err := procLockWorkStation.Call(); r == 0 {
+			return fmt.Errorf("Sperren fehlgeschlagen: %v", err)
+		}
+		return nil
+	}
 	events := make([]input, 0, len(actions))
 	for _, a := range actions {
 		if a.CAD || a.Rune != 0 {
@@ -397,6 +407,9 @@ func (d *winDesktop) Unicode(r rune) {
 // SecureAttention: SendSAS funktioniert nur, wenn die Richtlinie "Software-SAS generieren"
 // (HKLM\...\Policies\System\SoftwareSASGeneration = 3) das für Anwendungen erlaubt.
 func (d *winDesktop) SecureAttention() error {
+	if SignIn {
+		return winsession.RequestSAS()
+	}
 	if procSendSAS.Find() != nil {
 		return errors.New("Strg+Alt+Entf wird auf diesem System nicht unterstützt (sas.dll fehlt)")
 	}
@@ -407,6 +420,9 @@ func (d *winDesktop) SecureAttention() error {
 // InputDesktopSecure: Auf Sperrbildschirm, Anmeldemaske und UAC-Dialog ist der Eingabe-Desktop
 // "Winlogon" statt "Default". Aus der Benutzersitzung lässt er sich dann meist gar nicht öffnen.
 func (d *winDesktop) InputDesktopSecure() bool {
+	if SignIn { // wir laufen selbst auf diesem Desktop
+		return false
+	}
 	h, _, _ := procOpenInputDesktop.Call(0, 0, 0x0001) // DESKTOP_READOBJECTS
 	if h == 0 {
 		return true

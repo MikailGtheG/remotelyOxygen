@@ -49,7 +49,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const frame = h('div', { class: 'frame' }, img, ink);
   const stage = h('div', { class: 'stage' }, frame);
   const secureBar = h('div', { class: 'securebar hidden' }, icon('security'),
-    'Sperrbildschirm oder Benutzerkontensteuerung aktiv – Eingaben sind erst mit dem Windows-Dienst (Phase 2b) möglich.');
+    'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind erst danach wieder möglich.');
+  const signInBar = me.features.signin ? h('div', { class: 'securebar' }, icon('info'),
+    'Windows-Anmeldebildschirm. Nach der Anmeldung am Rechner melden Sie sich hier einmal neu an, dann stehen alle Funktionen bereit.') : null;
   const nodisp = h('div', { class: 'nodisplay hidden', role: 'status' }, icon('remote'),
     h('b', {}, 'Keine aktive Anzeige'),
     h('span', {}, 'Windows stellt gerade keinen Bildschirm bereit (kein Monitor angeschlossen oder Anzeige aus). Die Verbindung wird automatisch wieder aufgenommen.'));
@@ -283,6 +285,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
       const opt = (val, label, sub, dis) => h('button', { class: 'mi radio' + (cur === val ? ' sel' : ''), role: 'menuitemradio', 'aria-checked': String(cur === val), disabled: !!dis,
         onclick: () => setVirtual(val) }, h('span', { class: 'ico-sp', 'aria-hidden': 'true' }), h('span', { class: 'mi-l' }, label, h('small', {}, sub)));
       box.replaceChildren(...[h('div', { class: 'mh' }, 'Virtueller Monitor'),
+        st.problem && st.problem !== 22 ? h('p', { class: 'vnote' }, 'Der Treiber ist nicht gestartet (Geräte-Manager-Code ' + st.problem + '). Aktivieren startet ihn neu.') : null,
         cur === 'pending' ? h('p', { class: 'vnote' }, 'Treiber gestartet, aber keine eigene Anzeige erkannt. Erneut aktivieren oder Windows-Anzeigeeinstellungen prüfen.') : null,
         cur === 'auto' ? h('p', { class: 'vnote' }, 'Aktiv, weil an diesem Rechner kein Monitor angeschlossen ist.') : null,
         opt('off', 'Aus', 'kein zusätzlicher Monitor', cur === 'auto'),
@@ -362,10 +365,10 @@ export function remoteView(main, me, { monitor = false } = {}) {
     legendMenu, h('span', { class: 'sepv' }),
     lensBtn, lensLvl, monMenu, scaleMenu,
     admin && !me.features.legacy ? h('span', { class: 'sepv' }) : null, ...(admin && !me.features.legacy ? [penBtn, laserBtn, drawExtras] : []),
-    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor && !me.features.legacy ? clipMenu : null,
-    h('span', { class: 'sepv' }), monitor || me.features.legacy ? null : chatBtn, optMenu, fullBtn, closeBtn);
+    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor && !me.features.legacy && !me.features.signin ? clipMenu : null,
+    h('span', { class: 'sepv' }), monitor || me.features.legacy || me.features.signin ? null : chatBtn, optMenu, fullBtn, closeBtn);
   const hotzone = h('div', { class: 'hotzone', 'aria-hidden': 'true' }); // im Vollbild: Leiste erscheint am oberen Rand
-  const root = h('div', { class: 'remote' }, bar, secureBar, h('div', { class: 'rbody' }, stage, side), hotzone);
+  const root = h('div', { class: 'remote' }, bar, secureBar, signInBar, h('div', { class: 'rbody' }, stage, side), hotzone);
   main.append(root);
   document.addEventListener('click', closeMenus);
 
@@ -656,8 +659,15 @@ export function remoteView(main, me, { monitor = false } = {}) {
     if (tool || !active() || !e.code || e.code === 'F11') return;
     e.preventDefault();
     const down = e.type === 'keydown';
+    // AltGr (deutsch: @ € \ { } [ ] | ~): Browser melden dabei ctrlKey und altKey als false, obwohl die Tasten
+    // gehalten werden. Ohne diese Ausnahme ließe der Abgleich AltGr vor dem Zeichen los und aus @ würde q.
+    const altGr = e.getModifierState('AltGraph');
+    if (altGr && down && !e.code.startsWith('Alt') && e.code !== 'ControlLeft' && !held.has('AltRight')) {
+      held.add('AltRight');
+      wsSend({ t: 'kd', c: 'AltRight' });
+    }
     for (const [prefix, pressed] of [['Control', e.ctrlKey], ['Alt', e.altKey], ['Shift', e.shiftKey], ['Meta', e.metaKey]]) {
-      if (e.code.startsWith(prefix)) continue;
+      if (e.code.startsWith(prefix) || (altGr && (prefix === 'Control' || prefix === 'Alt'))) continue;
       const left = prefix + 'Left', right = prefix + 'Right';
       if (pressed && down && !held.has(left) && !held.has(right)) {
         held.add(left);

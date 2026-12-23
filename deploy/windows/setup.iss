@@ -67,6 +67,10 @@ Name: "{autodesktop}\remotelyOxygen"; Filename: "https://127.0.0.1:{code:GetPort
 [Run]
 Filename: "https://127.0.0.1:{code:GetPort}/"; Description: "Weboberfläche öffnen"; Flags: shellexec postinstall skipifsilent nowait runasoriginaluser; Check: ConsoleReady
 
+[UninstallDelete]
+Type: filesandordirs; Name: "{commonpf64}\remotelyOxygen Service\data"
+Type: dirifempty; Name: "{commonpf64}\remotelyOxygen Service"
+
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM oxygen-helper.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopHelper"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\task.ps1"" -Action Remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTask"
@@ -344,6 +348,12 @@ begin
         '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       PostError := 'Die Weboberfläche antwortet nicht unter https://127.0.0.1:' + EffectivePort +
         '/ mit dem erwarteten Zertifikat. Bitte prüfen Sie ' + DataDir + '\agent.log und den Dienst remotelyOxygen.';
+  end;
+  // Als SYSTEM startet der Dienst nur Programme unter „Program Files“
+  if (PostError = '') and (Pos(Lowercase(ExpandConstant('{commonpf64}\')), Lowercase(ExpandConstant('{app}\'))) <> 1) then begin
+    if Hint <> '' then Hint := Hint + ' ';
+    Hint := Hint + 'Am Anmeldebildschirm nicht erreichbar: Dafür muss das Programm unter ' + ExpandConstant('{commonpf64}') + ' liegen.';
+    Log(Hint);
   end;
   if PostError <> '' then begin
     Log(PostError);

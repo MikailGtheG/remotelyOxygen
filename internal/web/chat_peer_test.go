@@ -30,3 +30,14 @@ func TestChatPeers(t *testing.T) {
 		t.Fatalf("Zweite Sitzung: %+v, %v", two, err)
 	}
 }
+
+// Ohne Helfer unterscheidet der Rechnername oder die IP-Adresse Sitzungen desselben Kontos.
+func TestChatPeerWithoutHelper(t *testing.T) {
+	s := &Server{chat: chat.New()}
+	r := httptest.NewRequest("POST", "/api/chat", nil)
+	r.RemoteAddr = "192.0.2.7:4711"
+	m, err := s.sendPeer(&auth.Session{ID: "x", Identity: auth.Identity{Name: "admin"}}, r, "Hallo")
+	if err != nil || !strings.HasSuffix(m.From, "admin · 192.0.2.7") {
+		t.Fatalf("%+v, %v", m, err)
+	}
+}

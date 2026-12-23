@@ -5,7 +5,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: ['deploy/windows/**', 'cmd/oxygen-setup/**', 'scripts/setup.ps1', 'scripts/fetch-vdd.ps1', 'internal/vdisplay/**', 'cmd/oxygen-helper/**', '.github/workflows/windows-setup.yml']
+    paths: ['deploy/windows/**', 'cmd/oxygen-setup/**', 'scripts/setup.ps1', 'scripts/fetch-vdd.ps1', 'internal/vdisplay/**', 'cmd/oxygen-helper/**', 'cmd/oxygen-service/**', 'cmd/oxygen-agent/**', 'internal/helperui/**', 'internal/desktop/**', 'internal/remote/**', 'internal/winsession/**', '.github/workflows/windows-setup.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -219,3 +219,88 @@ jobs:
           path: dist/remotelyOxygen-Setup.exe
           if-no-files-found: error
           retention-days: 7
+  # Der Anmeldebildschirm lässt sich nur auf einer eigenen Maschine prüfen: Die Konsolensitzung wird getrennt.
+  anmeldebildschirm:
+    needs: setup
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: remotelyOxygen-Windows-Setup-Test
+          path: dist
+      - name: Fernsteuerung am Anmeldebildschirm
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go test -c -o signin.test.exe ./cmd/oxygen-service
+          if ($LASTEXITCODE) { exit 1 }
+          # Wegwerfkonto nur für diese Maschine
+          $pw = 'Ox1-' + [guid]::NewGuid().ToString('N').Substring(0, 20)
+          Write-Host "::add-mask::$pw"
+          New-LocalUser -Name oxytest -Password (ConvertTo-SecureString $pw -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-544 -Member oxytest
+          $pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+          Set-ItemProperty $pol -Name dontdisplaylastusername -Value 1 -Type DWord
+          query session
+          $me = (Get-Process -Id $PID).SessionId
+          Get-CimInstance Win32_ComputerSystem | Format-List UserName
+          $console = (query session | Select-String '\bconsole\b').Line -replace '^.*?\s(\d+)\s+\w+.*$', '$1'
+          Write-Host "Eigene Sitzung $me, Konsole $console"
+          # Die Testmaschine meldet sich sonst sofort wieder automatisch an
+          $wl = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+          Get-ItemProperty $wl | Format-List AutoAdminLogon, ForceAutoLogon, AutoLogonCount
+          Set-ItemProperty $wl -Name AutoAdminLogon -Value '0'
+          Remove-ItemProperty $wl -Name ForceAutoLogon, AutoLogonCount -ErrorAction SilentlyContinue
+          tsdiscon $console /V
+          for ($i = 0; $i -lt 10 -and (query session | Select-String '\bconsole\b.*runneradmin'); $i++) { Start-Sleep 1 }
+          query session
+          if (query session | Select-String '\bconsole\b.*runneradmin') { throw 'Testaufbau: Konsole nicht frei' }
+          $ini = "$env:RUNNER_TEMP\signin.ini"
+          $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PORT=24443 /USER=$env:COMPUTERNAME\oxytest /RESULT=`"$ini`" /LOG=`"$env:RUNNER_TEMP\signin.log`"" -PassThru -Wait
+          Get-Content $ini -ErrorAction SilentlyContinue
+          $state = "$env:ProgramFiles\remotelyOxygen Service\data"
+          function Show-State {
+            Get-Content "$state\agent.log" -Tail 20 -ErrorAction SilentlyContinue
+            Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 20 -ErrorAction SilentlyContinue
+            Get-Process oxygen-agent -IncludeUserName -ErrorAction SilentlyContinue | Format-Table Id, SessionId, UserName
+            query session
+          }
+          if ($p.ExitCode) { Show-State; Get-Content "$env:RUNNER_TEMP\signin.log" -Tail 25; throw "Setup: $($p.ExitCode)" }
+          $gate = Get-Process oxygen-agent -IncludeUserName
+          $gate | Format-Table Id, SessionId, UserName
+          if (@($gate).Count -ne 1 -or $gate.UserName -notmatch 'SYSTEM$') { throw 'Am Anmeldebildschirm muss genau ein Agent als SYSTEM laufen' }
+          $acl = (Get-Acl $state).Access | Where-Object { $_.IdentityReference -match 'Users' }
+          if ($acl) { throw 'Protokollordner für alle Benutzer lesbar' }
+          $sas = (Get-ItemProperty $pol).SoftwareSASGeneration
+          $env:OXY_TEST_SIGNIN = '127.0.0.1:24443'; $env:OXY_TEST_USER = 'oxytest'; $env:OXY_TEST_PASS = $pw
+          ./signin.test.exe '-test.v' '-test.timeout=8m' '-test.run=^TestSignInScreen$'
+          $rc = $LASTEXITCODE
+          Show-State
+          if ((Get-ItemProperty $pol).SoftwareSASGeneration -ne $sas) { throw 'Richtlinie für Strg+Alt+Entf nicht zurückgesetzt' }
+          if ($rc) { throw 'Ablauf am Anmeldebildschirm fehlgeschlagen' }
+          if (Get-Process oxygen-agent -IncludeUserName | Where-Object UserName -match 'SYSTEM$') { throw 'SYSTEM-Agent läuft nach der Anmeldung weiter' }
+          Get-Content "$state\audit.log"
+          # Rückweg: Nach dem Abmelden muss der Anmeldebildschirm wieder erreichbar sein
+          $id = (Get-Process oxygen-agent -IncludeUserName | Where-Object UserName -match 'oxytest$' | Select-Object -First 1).SessionId
+          logoff $id
+          $back = $null
+          for ($i = 0; !$back -and $i -lt 90; $i++) {
+            Start-Sleep 1
+            $gate = Get-Process oxygen-agent -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -match 'SYSTEM$'
+            if ($gate) { $back = Get-NetTCPConnection -LocalPort 24443 -State Listen -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $gate.Id }
+          }
+          if (!$back) { Show-State; throw 'Nach dem Abmelden kein Agent am Anmeldebildschirm' }
+          Write-Host "Nach dem Abmelden wieder erreichbar (${i} s)"
+          # Dienst beenden: Auch der SYSTEM-Agent muss weg sein
+          Stop-Service remotelyOxygen
+          Start-Sleep 1
+          if (Get-Process oxygen-agent -ErrorAction SilentlyContinue) { throw 'Agent läuft nach dem Dienststopp weiter' }
+          exit 0 # „query session“ hinterlässt sonst seinen eigenen Rückgabewert

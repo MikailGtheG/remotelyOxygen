@@ -15,6 +15,7 @@ import { startChat, stopChat } from './chat.js';
 
 if (!window.fetch || !window.WebSocket || !window.Promise || !window.AbortController ||
     !window.TextDecoder || !Element.prototype.replaceChildren) {
+  document.getElementById('browser-check')?.classList.add('show');
   throw new Error('Nicht unterstützter Browser');
 }
 document.getElementById('browser-check')?.remove();
@@ -97,10 +98,13 @@ const views = { dashboard: dashboardView, remote: remoteView, monitor: (m, me) =
 
 // Legacy-Agent (Windows XP): Fernsteuerung, Dateitransfer und Info
 const LEGACY = new Set(['remote', 'files', 'about', 'logout']);
+// Windows-Anmeldebildschirm: nur Fernsteuerung, bis sich jemand am Rechner anmeldet
+const SIGNIN = new Set(['remote', 'about', 'logout']);
 
 function allowed(item) {
   const me = state.me;
   if (me.features.guest) return item.id === 'remote' || item.id === 'logout';
+  if (me.features.signin && !SIGNIN.has(item.id) && !item.children) return false;
   if (me.features.legacy && !LEGACY.has(item.id) && !item.children) return false;
   if (!item.need) return true;
   if (item.need === 'admin') return me.role === 'admin';
@@ -220,7 +224,7 @@ async function refreshMini() {
 
 function route() {
   const name = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0];
-  const home = state.me.features.guest || state.me.features.legacy ? 'remote' : 'dashboard';
+  const home = state.me.features.guest || state.me.features.legacy || state.me.features.signin ? 'remote' : 'dashboard';
   let view = views[name] ? name : home;
   const item = NAV.flatMap((i) => (i.children ? i.children : [i])).find((i) => i.id === view);
   if (!item || !allowed(item)) view = item ? home : view;
@@ -244,6 +248,10 @@ function route() {
 }
 
 export function handleError(e) {
+  if (e instanceof AuthError && state.me && state.me.features.signin) {
+    showLogin('Am Rechner hat sich jemand bei Windows angemeldet. Bitte melden Sie sich hier erneut an, dann stehen alle Funktionen bereit.');
+    return;
+  }
   if (e instanceof AuthError) { showLogin('Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.'); return; }
   toast(e.message || String(e), true);
 }
@@ -284,7 +292,7 @@ async function start() {
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
   buildNav();
-  if (!state.me.features.legacy) startChat();
+  if (!state.me.features.legacy && !state.me.features.signin) startChat();
   stopMini();
   $('app').classList.toggle('guest', !!state.me.features.guest);
   if (!state.me.features.guest) { // Gäste sehen nur die Fernsteuerung

@@ -17,7 +17,6 @@ Gruppenrichtlinie, Intune, PDQ, SCCM oder PowerShell-Remoting.
 | `/USER=DOMÄNE\name` | Konto, bei dessen Anmeldung der Agent startet | wer installiert; als SYSTEM: das angemeldete Konto |
 | `/MERGETASKS="!firewall"` | Windows-Firewall nicht öffnen | Firewall wird geöffnet (private und Domänennetze) |
 | `/MERGETASKS="desktop"` | Desktop-Verknüpfung anlegen | keine |
-| `/MERGETASKS="helper"` | Oxygen-Helfer bei jeder Anmeldung starten (siehe [HELFER.md](HELFER.md)) | Helfer liegt bei, startet aber nicht |
 | `/DIR="D:\Tools\remotelyOxygen"` | anderer Programmordner | `C:\Program Files\remotelyOxygen` |
 | `/LOG="C:\Temp\oxygen-setup.log"` | Protokoll der Installation | keins |
 | `/RESULT="C:\Temp\oxygen.ini"` | Ergebnisdatei für Skripte (siehe unten) | keine |
@@ -28,6 +27,9 @@ geändert wird.
 **Als SYSTEM installieren** (GPO-Startskript, Intune): Der Agent läuft in der Sitzung eines Benutzers. Das Setup
 nimmt dann das gerade an der Konsole angemeldete Konto. Ist niemand angemeldet, `/USER=` angeben, sonst endet
 das Setup mit Code 7.
+
+Mit `/USER=` gelingt die Installation auch, wenn niemand angemeldet ist: Der Anmeldebildschirm ist danach sofort
+fernsteuerbar, alle weiteren Funktionen folgen, sobald sich dieses Konto anmeldet.
 
 ## Rückgabecodes
 

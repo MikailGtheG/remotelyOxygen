@@ -45,7 +45,6 @@ var (
 	procLoadCursor       = cu32.NewProc("LoadCursorW")
 	procSetTextColor     = cg32.NewProc("SetTextColor")
 	procGetDpiForSystem  = cu32.NewProc("GetDpiForSystem")
-	procGetSysColorBrush = cu32.NewProc("GetSysColorBrush")
 	procGetModuleHandle  = ck32.NewProc("GetModuleHandleW")
 	procRtlMoveMemory    = ck32.NewProc("RtlMoveMemory")
 	procCreateFont       = cg32.NewProc("CreateFontW")
@@ -76,18 +75,116 @@ type flashInfo struct {
 }
 
 type chatWin struct {
-	hub                     *chat.Hub
-	notify                  uintptr // Statusfenster des Infobereichs (empfängt WM_APP-Meldungen)
-	hwnd, hist, input, send uintptr
-	font, heading, bold     uintptr
-	shown                   int64 // zuletzt angezeigte Nachricht
-	scale                   float64
+	hub                      *chat.Hub
+	notify                   uintptr // Statusfenster des Infobereichs (empfängt WM_APP-Meldungen)
+	hwnd, hist, input, send  uintptr
+	font, fontBold, fontHead uintptr
+	brWin, brHist, brLine    uintptr // Pinsel: Fenster, Verlauf, Trennlinie
+	shown                    int64   // zuletzt angezeigte Nachricht
+	scale                    float64
 }
+
+// Farben (COLORREF = 0x00BBGGRR) nach docs/GESTALTUNG.md: Hellblau als Akzent, ruhige Grautöne.
+const (
+	clrWindow = 0xFFFFFF
+	clrHist   = 0xFAF7F5 // #F5F7FA
+	clrLine   = 0xE5E1DE // #DEE1E5
+	clrText   = 0x1A1A1A
+	clrMuted  = 0x6B6B6B
+	clrAccent = 0xC06700 // #0067C0
+	clrAccDn  = 0x8F4C00 // gedrückt
+)
+
+// CHARFORMAT2W und PARAFORMAT2 für den RichEdit-Verlauf.
+type charFormat2 struct {
+	size       uint32
+	mask       uint32
+	effects    uint32
+	height     int32
+	offset     int32
+	color      uint32
+	charSet    byte
+	pitch      byte
+	face       [32]uint16
+	weight     uint16
+	spacing    int16
+	backColor  uint32
+	lcid       uint32
+	cookie     uint32
+	style      int16
+	kerning    uint16
+	underline  byte
+	animation  byte
+	revAuthor  byte
+	underColor byte
+}
+
+type paraFormat2 struct {
+	size        uint32
+	mask        uint32
+	numbering   uint16
+	effects     uint16
+	startIndent int32
+	rightIndent int32
+	offset      int32
+	alignment   uint16
+	tabCount    int16
+	tabs        [32]int32
+	spaceBefore int32
+	spaceAfter  int32
+	lineSpacing int32
+	style       int16
+	spacingRule byte
+	outline     byte
+	shadeWeight uint16
+	shadeStyle  uint16
+	numStart    uint16
+	numStyle    uint16
+	numTab      uint16
+	borderSpace uint16
+	borderWidth uint16
+	borders     uint16
+}
+
+type drawItem struct {
+	ctlType, ctlID, itemID, action, state uint32
+	hwnd, dc                              uintptr
+	rc                                    struct{ l, t, r, b int32 }
+	data                                  uintptr
+}
+
+func init() {
+	if unsafe.Sizeof(charFormat2{}) != 116 || unsafe.Sizeof(paraFormat2{}) != 188 || unsafe.Sizeof(drawItem{}) != 64 {
+		panic("unerwartete Strukturgrößen für das Chatfenster")
+	}
+}
+
+var (
+	procCreateSolidBrush = cg32.NewProc("CreateSolidBrush")
+	procCreatePen        = cg32.NewProc("CreatePen")
+	procSelectObj        = cg32.NewProc("SelectObject")
+	procDeleteObj        = cg32.NewProc("DeleteObject")
+	procRoundRect        = cg32.NewProc("RoundRect")
+	procSetBkMode        = cg32.NewProc("SetBkMode")
+	procDrawText         = cu32.NewProc("DrawTextW")
+	procFillRect         = cu32.NewProc("FillRect")
+	procBeginPaint       = cu32.NewProc("BeginPaint")
+	procEndPaint         = cu32.NewProc("EndPaint")
+	procInvalidateRect   = cu32.NewProc("InvalidateRect")
+	procDwmSetAttr       = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
+	msftedit             = syscall.NewLazyDLL("Msftedit.dll")
+)
 
 func sendMsg(h uintptr, msg uint32, w, l uintptr) uintptr {
 	r, _, _ := procSendMessage.Call(h, uintptr(msg), w, l)
 	return r
 }
+
+// Kopfzeile mit Titel, darunter der Verlauf, unten Eingabe und Senden.
+func (c *chatWin) px(v int) int32 { return int32(float64(v) * c.scale) }
+
+func (c *chatWin) headH() int32 { return c.px(52) }
+func (c *chatWin) footH() int32 { return c.px(60) }
 
 // newChatWin legt das (noch unsichtbare) Fenster an und verbindet es mit dem Chat.
 func newChatWin(hub *chat.Hub, notify, icon uintptr, right, bottom int32) *chatWin {
@@ -95,39 +192,48 @@ func newChatWin(hub *chat.Hub, notify, icon uintptr, right, bottom int32) *chatW
 	if dpi, _, _ := procGetDpiForSystem.Call(); dpi >= 96 {
 		c.scale = float64(dpi) / 96
 	}
-	s := func(v int) int32 { return int32(float64(v) * c.scale) }
+	s := c.px
 	inst, _, _ := procGetModuleHandle.Call(0)
 	cursor, _, _ := procLoadCursor.Call(0, 32512)
-	bg, _, _ := cg32.NewProc("CreateSolidBrush").Call(0xfaf8f7) // Oxygen Silber
+	c.brWin, _, _ = procCreateSolidBrush.Call(clrWindow)
+	c.brHist, _, _ = procCreateSolidBrush.Call(clrHist)
+	c.brLine, _, _ = procCreateSolidBrush.Call(clrLine)
 	cls := wide("remotelyOxygenChat")
-	wc := wndClassEx{proc: syscall.NewCallback(c.wndProc), instance: inst, icon: icon, cursor: cursor, background: bg, className: cls, iconSm: icon}
+	wc := wndClassEx{style: 0x3, proc: syscall.NewCallback(c.wndProc), instance: inst, icon: icon, cursor: cursor, background: c.brWin, className: cls, iconSm: icon}
 	wc.size = uint32(unsafe.Sizeof(wc))
 	procRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc)))
-	w, h := s(424), s(488)
+	w, h := s(420), s(520)
 	x, y := right-w-s(12), bottom-h-s(12)
-	c.hwnd, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(wide("remotelyOxygen   ·   Sitzungschat"))),
-		0x00CF0000, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, inst, 0) // WS_OVERLAPPEDWINDOW
+	c.hwnd, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(wide("remotelyOxygen – Sitzungschat"))),
+		0x00CF0000|0x02000000, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, inst, 0) // WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
 	if c.hwnd == 0 {
 		return nil
 	}
-	c.font, _, _ = procCreateFont.Call(uintptr(-s(15)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Segoe UI"))))
+	// Windows 11: runde Ecken und helle Titelleiste passend zum Fensterinhalt (ältere Versionen ignorieren das)
+	corner, caption := uint32(2), uint32(clrWindow)
+	procDwmSetAttr.Call(c.hwnd, 33, uintptr(unsafe.Pointer(&corner)), 4)
+	procDwmSetAttr.Call(c.hwnd, 35, uintptr(unsafe.Pointer(&caption)), 4)
+	face := uintptr(unsafe.Pointer(wide("Segoe UI")))
+	c.font, _, _ = procCreateFont.Call(uintptr(-s(15)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face)
+	c.fontBold, _, _ = procCreateFont.Call(uintptr(-s(15)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, face)
+	c.fontHead, _, _ = procCreateFont.Call(uintptr(-s(18)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, face)
 	const child = 0x40000000 | 0x10000000 // WS_CHILD | WS_VISIBLE
-	c.bold, _, _ = procCreateFont.Call(uintptr(-s(18)), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Segoe UI"))))
-	c.heading, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide("STATIC"))), uintptr(unsafe.Pointer(wide("Fernwartung   ·   Nachrichten"))),
-		child|0x200, 0, 0, 0, 0, c.hwnd, 12, inst, 0)
-	sendMsg(c.heading, 0x30, c.bold, 1)
-	c.hist, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide("EDIT"))), 0,
-		child|0x00200000|0x4|0x40|0x800, 0, 0, 0, 0, c.hwnd, 10, inst, 0) // WS_VSCROLL ES_MULTILINE ES_AUTOVSCROLL ES_READONLY
+	histClass := "EDIT"
+	if msftedit.Load() == nil {
+		histClass = "RICHEDIT50W"
+	}
+	c.hist, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide(histClass))), 0,
+		child|0x00200000|0x4|0x40|0x800, 0, 0, 0, 0, c.hwnd, 10, inst, 0) // WS_VSCROLL ES_MULTILINE ES_AUTOVSCROLL ES_READONLY, ohne Rahmen
 	c.input, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide("EDIT"))), 0,
-		child|0x00010000|0x80, 0, 0, 0, 0, c.hwnd, 11, inst, 0) // WS_TABSTOP ES_AUTOHSCROLL
+		child|0x00010000|0x80, 0, 0, 0, 0, c.hwnd, 11, inst, 0) // WS_TABSTOP ES_AUTOHSCROLL, Rahmen zeichnet das Fenster
 	c.send, _, _ = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(wide("BUTTON"))), uintptr(unsafe.Pointer(wide("Senden"))),
-		child|0x00010000|0x1, 0, 0, 0, 0, c.hwnd, idChatSend, inst, 0) // WS_TABSTOP BS_DEFPUSHBUTTON
+		child|0x00010000|0xB, 0, 0, 0, 0, c.hwnd, idChatSend, inst, 0) // WS_TABSTOP BS_OWNERDRAW
 	for _, ctl := range []uintptr{c.hist, c.input, c.send} {
 		sendMsg(ctl, 0x30, c.font, 1) // WM_SETFONT
 	}
-	for _, field := range []uintptr{c.hist, c.input} {
-		inset := uintptr(s(10))
-		sendMsg(field, 0xd3, 3, inset|inset<<16) // EM_SETMARGINS
+	if histClass != "EDIT" {
+		sendMsg(c.hist, 0x443, 0, clrHist) // EM_SETBKGNDCOLOR
+		sendMsg(c.hist, 0x435, 0, 4<<20)   // EM_EXLIMITTEXT: ganzer Verlauf, Standard wären 32K Zeichen
 	}
 	sendMsg(c.input, 0xC5, chat.MaxText, 0)                                                        // EM_LIMITTEXT
 	sendMsg(c.input, 0x1501, 1, uintptr(unsafe.Pointer(wide("Antwort schreiben – Enter sendet")))) // EM_SETCUEBANNER
@@ -151,33 +257,164 @@ func newChatWin(hub *chat.Hub, notify, icon uintptr, right, bottom int32) *chatW
 func (c *chatWin) layout() {
 	var r struct{ l, t, r, b int32 }
 	procGetClientRect.Call(c.hwnd, uintptr(unsafe.Pointer(&r)))
-	s := func(v int) int32 { return int32(float64(v) * c.scale) }
-	pad, gap, ih, bw := s(16), s(12), s(36), s(104)
-	header := s(44)
-	procMoveWindow.Call(c.heading, uintptr(pad), 0, uintptr(r.r-2*pad), uintptr(header), 1)
-	procMoveWindow.Call(c.hist, uintptr(pad), uintptr(header), uintptr(r.r-2*pad), uintptr(r.b-pad-header-gap-ih), 1)
-	procMoveWindow.Call(c.input, uintptr(pad), uintptr(r.b-pad-ih), uintptr(r.r-2*pad-gap-bw), uintptr(ih), 1)
-	procMoveWindow.Call(c.send, uintptr(r.r-pad-bw), uintptr(r.b-pad-ih), uintptr(bw), uintptr(ih), 1)
+	s := c.px
+	pad, gap, ih, bw := s(14), s(8), s(32), s(88)
+	top, foot := c.headH(), c.footH()
+	procMoveWindow.Call(c.hist, 0, uintptr(top+1), uintptr(r.r), uintptr(max(0, r.b-top-foot-1)), 1)
+	// Eingabe: Text innerhalb eines gezeichneten Rahmens (1 px), vertikal mittig
+	iy := r.b - foot + (foot-ih)/2
+	procMoveWindow.Call(c.input, uintptr(pad+s(8)), uintptr(iy+s(7)), uintptr(r.r-2*pad-gap-bw-s(16)), uintptr(ih-s(14)), 1)
+	procMoveWindow.Call(c.send, uintptr(r.r-pad-bw), uintptr(iy), uintptr(bw), uintptr(ih), 1)
+	// Innenabstand des Verlaufs
+	if c.hist != 0 {
+		var hr struct{ l, t, r, b int32 }
+		procGetClientRect.Call(c.hist, uintptr(unsafe.Pointer(&hr)))
+		hr.l, hr.t, hr.r, hr.b = hr.l+pad, hr.t+s(10), hr.r-pad, hr.b-s(10)
+		sendMsg(c.hist, 0xB3, 0, uintptr(unsafe.Pointer(&hr))) // EM_SETRECT
+	}
+	procInvalidateRect.Call(c.hwnd, 0, 1)
 }
 
-// render baut den Verlauf als Text: „Name · 14:32“, darunter die Nachricht; Hinweise in Gedankenstrichen.
+// paint zeichnet Kopfzeile, Trennlinien und den Rahmen des Eingabefelds.
+func (c *chatWin) paint() {
+	var ps struct {
+		dc       uintptr
+		erase    int32
+		rect     struct{ l, t, r, b int32 }
+		restore  int32
+		update   int32
+		reserved [32]byte
+	}
+	dc, _, _ := procBeginPaint.Call(c.hwnd, uintptr(unsafe.Pointer(&ps)))
+	if dc == 0 {
+		return
+	}
+	defer procEndPaint.Call(c.hwnd, uintptr(unsafe.Pointer(&ps)))
+	var r struct{ l, t, r, b int32 }
+	procGetClientRect.Call(c.hwnd, uintptr(unsafe.Pointer(&r)))
+	s := c.px
+	procFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), c.brWin)
+	top, foot := c.headH(), c.footH()
+	line := r
+	line.t, line.b = top, top+1
+	procFillRect.Call(dc, uintptr(unsafe.Pointer(&line)), c.brLine)
+	line.t, line.b = r.b-foot-1, r.b-foot
+	procFillRect.Call(dc, uintptr(unsafe.Pointer(&line)), c.brLine)
+	procSetBkMode.Call(dc, 1)
+	old, _, _ := procSelectObj.Call(dc, c.fontHead)
+	procSetTextColor.Call(dc, clrText)
+	t := r
+	t.l, t.t, t.b = s(16), s(8), s(32)
+	procDrawText.Call(dc, uintptr(unsafe.Pointer(wide("Fernwartung"))), ^uintptr(0), uintptr(unsafe.Pointer(&t)), 0x8820)
+	procSelectObj.Call(dc, c.font)
+	procSetTextColor.Call(dc, clrMuted)
+	t.t, t.b = s(30), s(48)
+	procDrawText.Call(dc, uintptr(unsafe.Pointer(wide("Ihre Antwort sehen alle, die gerade auf diesen PC zugreifen."))), ^uintptr(0), uintptr(unsafe.Pointer(&t)), 0x8820)
+	procSelectObj.Call(dc, old)
+	// Rahmen des Eingabefelds: abgerundet, Akzentfarbe bei Fokus
+	var er struct{ l, t, r, b int32 }
+	ih, bw, pad, gap := s(32), s(88), s(14), s(8)
+	er.l, er.r = pad, r.r-pad-gap-bw
+	er.t = r.b - foot + (foot-ih)/2
+	er.b = er.t + ih
+	border := uint32(clrLine)
+	if fg, _, _ := cu32.NewProc("GetFocus").Call(); fg == c.input {
+		border = clrAccent
+	}
+	pen, _, _ := procCreatePen.Call(0, 1, uintptr(border))
+	op, _, _ := procSelectObj.Call(dc, pen)
+	ob, _, _ := procSelectObj.Call(dc, c.brWin)
+	procRoundRect.Call(dc, uintptr(er.l), uintptr(er.t), uintptr(er.r), uintptr(er.b), uintptr(s(8)), uintptr(s(8)))
+	procSelectObj.Call(dc, ob)
+	procSelectObj.Call(dc, op)
+	procDeleteObj.Call(pen)
+}
+
+// drawSend: Senden-Knopf als gefüllte, abgerundete Fläche in der Akzentfarbe.
+func (c *chatWin) drawSend(di *drawItem) {
+	bg := uint32(clrAccent)
+	if di.state&1 != 0 { // ODS_SELECTED
+		bg = clrAccDn
+	}
+	procFillRect.Call(di.dc, uintptr(unsafe.Pointer(&di.rc)), c.brWin)
+	br, _, _ := procCreateSolidBrush.Call(uintptr(bg))
+	pen, _, _ := procCreatePen.Call(0, 1, uintptr(bg))
+	ob, _, _ := procSelectObj.Call(di.dc, br)
+	op, _, _ := procSelectObj.Call(di.dc, pen)
+	procRoundRect.Call(di.dc, uintptr(di.rc.l), uintptr(di.rc.t), uintptr(di.rc.r), uintptr(di.rc.b), uintptr(c.px(8)), uintptr(c.px(8)))
+	procSelectObj.Call(di.dc, ob)
+	procSelectObj.Call(di.dc, op)
+	procDeleteObj.Call(br)
+	procDeleteObj.Call(pen)
+	of, _, _ := procSelectObj.Call(di.dc, c.fontBold)
+	procSetBkMode.Call(di.dc, 1)
+	procSetTextColor.Call(di.dc, 0xFFFFFF)
+	rc := di.rc
+	procDrawText.Call(di.dc, uintptr(unsafe.Pointer(wide("Senden"))), ^uintptr(0), uintptr(unsafe.Pointer(&rc)), 0x25) // DT_CENTER|DT_VCENTER|DT_SINGLELINE
+	procSelectObj.Call(di.dc, of)
+	if di.state&0x10 != 0 { // ODS_FOCUS: Bedienung mit der Tastatur
+		in := c.px(3)
+		rc.l, rc.t, rc.r, rc.b = rc.l+in, rc.t+in, rc.r-in, rc.b-in
+		cu32.NewProc("DrawFocusRect").Call(di.dc, uintptr(unsafe.Pointer(&rc)))
+	}
+}
+
+// appendRich hängt formatierten Text an den RichEdit-Verlauf.
+func (c *chatWin) appendRich(text string, color uint32, bold, italic bool, size int32, align uint16, spaceBefore int32) {
+	sendMsg(c.hist, 0xB1, ^uintptr(0), ^uintptr(0)) // EM_SETSEL ans Ende
+	cf := charFormat2{mask: 0x1 | 0x2 | 0x40000000 | 0x80000000 | 0x20000000, color: color, height: size}
+	cf.size = uint32(unsafe.Sizeof(cf))
+	copy(cf.face[:], syscall.StringToUTF16("Segoe UI"))
+	if bold {
+		cf.effects |= 1
+	}
+	if italic {
+		cf.effects |= 2
+	}
+	sendMsg(c.hist, 0x444, 1, uintptr(unsafe.Pointer(&cf))) // EM_SETCHARFORMAT, SCF_SELECTION
+	pf := paraFormat2{mask: 0x8 | 0x40 | 0x80, alignment: align, spaceBefore: spaceBefore, spaceAfter: 20}
+	pf.size = uint32(unsafe.Sizeof(pf))
+	sendMsg(c.hist, 0x447, 0, uintptr(unsafe.Pointer(&pf))) // EM_SETPARAFORMAT
+	// RichEdit deutet Text, der mit „{\rtf“ beginnt, als formatiertes Dokument. Nachrichten kommen von außen
+	// und bleiben reiner Text: führende Klammern einzeln einfügen, dann greift die Erkennung nicht.
+	for strings.HasPrefix(text, "{") {
+		sendMsg(c.hist, 0xC2, 0, uintptr(unsafe.Pointer(wide("{"))))
+		text = text[1:]
+	}
+	sendMsg(c.hist, 0xC2, 0, uintptr(unsafe.Pointer(wide(text))))
+}
+
+// render baut den Verlauf: Absender und Zeit, darunter die Nachricht;
+// eigene Antworten rechtsbündig, Hinweise grau und mittig.
 func (c *chatWin) render() {
 	st := c.hub.Since(0)
-	var b strings.Builder
-	for _, m := range st.Msgs {
+	procSetWindowText.Call(c.hist, uintptr(unsafe.Pointer(wide(""))))
+	var plain strings.Builder
+	for i, m := range st.Msgs {
 		t := m.Time.Local().Format("15:04")
+		gap := int32(160)
+		if i == 0 {
+			gap = 0
+		}
 		switch m.Side {
 		case chat.System:
-			b.WriteString("— " + m.Text + " (" + t + ") —\r\n\r\n")
+			c.appendRich(m.Text+" · "+t+"\r", clrMuted, false, true, 170, 3, gap)
+			plain.WriteString("— " + m.Text + " (" + t + ") —\r\n\r\n")
 			continue
 		case chat.Local:
-			b.WriteString("Sie · " + t + "\r\n")
+			c.appendRich("Sie · "+t+"\r", clrMuted, true, false, 170, 2, gap)
+			c.appendRich(strings.ReplaceAll(m.Text, "\n", "\r")+"\r", clrText, false, false, 210, 2, 0)
+			plain.WriteString("Sie · " + t + "\r\n")
 		default:
-			b.WriteString(m.From + " · " + t + "\r\n")
+			c.appendRich(m.From+" · "+t+"\r", clrAccent, true, false, 170, 1, gap)
+			c.appendRich(strings.ReplaceAll(m.Text, "\n", "\r")+"\r", clrText, false, false, 210, 1, 0)
+			plain.WriteString(m.From + " · " + t + "\r\n")
 		}
-		b.WriteString(strings.ReplaceAll(m.Text, "\n", "\r\n") + "\r\n\r\n")
+		plain.WriteString(strings.ReplaceAll(m.Text, "\n", "\r\n") + "\r\n\r\n")
 	}
-	procSetWindowText.Call(c.hist, uintptr(unsafe.Pointer(wide(b.String()))))
+	if msftedit.Load() != nil { // ohne RichEdit: schlichter Text im EDIT-Feld
+		procSetWindowText.Call(c.hist, uintptr(unsafe.Pointer(wide(plain.String()))))
+	}
 	n := sendMsg(c.hist, 0x0E, 0, 0) // WM_GETTEXTLENGTH
 	sendMsg(c.hist, 0xB1, n, n)      // EM_SETSEL ans Ende
 	sendMsg(c.hist, 0xB7, 0, 0)      // EM_SCROLLCARET
@@ -253,19 +490,28 @@ func (c *chatWin) wndProc(h, msg, w, l uintptr) uintptr {
 			c.submit()
 			return 0
 		}
-	case 0x0138: // WM_CTLCOLORSTATIC: Verlauf weiß wie ein Eingabefeld, obwohl schreibgeschützt
-		if l == c.heading {
-			procSetTextColor.Call(w, 0xc87800)
-			procSetBkColor.Call(w, 0xfaf8f7)
-			br, _, _ := cg32.NewProc("GetStockObject").Call(18) // DC_BRUSH
-			cg32.NewProc("SetDCBrushColor").Call(w, 0xfaf8f7)
-			return br
+		if l == c.input && (w>>16 == 0x0100 || w>>16 == 0x0200) { // EN_SETFOCUS / EN_KILLFOCUS: Rahmenfarbe
+			procInvalidateRect.Call(c.hwnd, 0, 0)
 		}
+	case 0x000F: // WM_PAINT
+		c.paint()
+		return 0
+	case 0x0014: // WM_ERASEBKGND: paint füllt selbst
+		return 1
+	case 0x002B: // WM_DRAWITEM: Senden-Knopf
+		if w == idChatSend {
+			c.drawSend(*(**drawItem)(unsafe.Pointer(&l))) // l ist ein Zeiger von Windows
+			return 1
+		}
+	case 0x0133, 0x0138: // WM_CTLCOLOREDIT / WM_CTLCOLORSTATIC: Eingabe weiß, Verlauf (EDIT-Ersatz) wie RichEdit
 		if l == c.hist {
-			procSetTextColor.Call(w, 0x241f1b)
-			procSetBkColor.Call(w, 0xFFFFFF)
-			br, _, _ := procGetSysColorBrush.Call(5) // COLOR_WINDOW
-			return br
+			procSetBkColor.Call(w, clrHist)
+			return c.brHist
+		}
+		if l == c.input {
+			procSetBkColor.Call(w, clrWindow)
+			procSetTextColor.Call(w, clrText)
+			return c.brWin
 		}
 	case 0x0010: // WM_CLOSE: nur ausblenden, der Verlauf bleibt
 		procShowWindow.Call(h, 0)

@@ -1,7 +1,8 @@
 //go:build windows && (amd64 || arm64)
 
-// Der Systemdienst steuert nur die zwei festen Aufgaben. Weder Webserver noch
-// Dateioperationen oder Fenster laufen unter dem Dienstkonto in Sitzung 0.
+// Der Systemdienst steuert zwei feste Aufgaben (Agent und Helfer des Benutzers). Ist niemand angemeldet,
+// startet er zusätzlich den Agenten am Anmeldebildschirm (signin_windows.go). Weder Webserver noch
+// Dateioperationen oder Fenster laufen in Sitzung 0.
 package main
 
 import (
@@ -15,6 +16,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unsafe"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/winsession"
 )
 
 type serviceStatus struct {
@@ -98,13 +101,22 @@ func run(argc, argv uintptr) uintptr {
 		setState.Call(handle, uintptr(unsafe.Pointer(&s)))
 	}
 	report(serviceStatus{state: 4, controls: 0x85}) // STOP, SHUTDOWN, SESSIONCHANGE
+	go winsession.ServeSAS()
+	var gate signIn
+	gate.check() // vor den Aufgaben: am Anmeldebildschirm zählt jede Sekunde
 	tasks("/Run")
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
 	for {
 		select {
+		case <-tick.C:
+			gate.check()
 		case <-logon:
+			gate.release()
 			tasks("/Run")
 		case <-stop:
 			report(serviceStatus{state: 3, checkpoint: 1, hint: 25000})
+			gate.kill()
 			if !waitStopped() {
 				tasks("/End")
 			}

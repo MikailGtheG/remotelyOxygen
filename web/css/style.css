@@ -640,3 +640,9 @@ code.fp { word-break: break-all; }
 :root[data-theme=dark] #login-error { background: #442326; border-color: #6b2c30; }
 :root[data-theme=dark] .toast { background: #f3f3f3; color: #1b1b1b; }
 :root[data-theme=dark] .nm-w svg.ic-folder, :root[data-theme=dark] .reg-keys svg.ic-folder { color: #e3b341; fill: #5a4820; }
+
+/* Hinweis auf nicht unterstützte Browser: steht ohne Skript im HTML. Aktuelle Browser blenden ihn sofort aus,
+   sonst blitzte er bei langsamer Leitung vor jeder Anmeldung auf. Alte Browser kennen diese Abfrage nicht. */
+#browser-check .login-card { padding: 24px; }
+@supports selector(:has(a)) { #browser-check:not(.show) { display: none; } }
+@media (scripting: none) { #browser-check:not(.show) { display: flex; } }

@@ -2,6 +2,7 @@ package remote
 
 import (
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -136,5 +137,32 @@ func TestVirtualReady(t *testing.T) {
 	v.H = 0
 	if virtualReady([]desktop.Monitor{v}) {
 		t.Fatal("Leere Anzeige erkannt")
+	}
+}
+
+// Treiber lässt sich einschalten, startet aber nicht (Gerätefehler).
+type brokenVD struct{ fakeVD }
+
+func (f *brokenVD) Query() vdisplay.State {
+	st := f.fakeVD.Query()
+	if st.Enabled {
+		st.Enabled, st.Problem = false, 10
+	}
+	return st
+}
+
+func TestVirtualBrokenDriver(t *testing.T) {
+	vd := &brokenVD{}
+	d := &plugDesk{physical: false, vd: &fakeVD{}}
+	rm := New(d)
+	rm.SetVirtualCtl(vd, "")
+	for i := 0; i < 5; i++ {
+		rm.checkHeadless()
+	}
+	if vd.switches != 1 {
+		t.Fatalf("%d Einschaltversuche statt 1", vd.switches)
+	}
+	if err := rm.SetVirtual("session"); err == nil || !strings.Contains(err.Error(), "Code 10") {
+		t.Fatalf("Gerätefehler nicht gemeldet: %v", err)
 	}
 }

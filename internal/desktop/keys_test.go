@@ -63,3 +63,12 @@ func TestCodeToScan(t *testing.T) {
 		}
 	}
 }
+
+func TestIsLock(t *testing.T) {
+	for keys, want := range map[string]bool{"#l": true, "#r": false, "^l": false, "l": false, "#(lr)": false} {
+		acts, err := ParseKeys(keys, true)
+		if err != nil || IsLock(acts) != want {
+			t.Errorf("%s: %v, %v", keys, acts, err)
+		}
+	}
+}

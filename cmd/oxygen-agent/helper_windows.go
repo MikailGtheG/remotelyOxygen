@@ -21,6 +21,7 @@ func init() {
 	runHelper = serveHelper
 	if len(os.Args) >= 2 && (os.Args[1] == "-session" || os.Args[1] == "-helper") {
 		if os.Args[1] == "-session" {
+			listenWait = 20 * time.Second
 			os.Args = append(os.Args[:1], os.Args[2:]...)
 		}
 		go watchService()

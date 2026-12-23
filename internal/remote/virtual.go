@@ -36,7 +36,11 @@ type virtualState struct {
 	file   string // merkt sich den Grund über einen Neustart des Agenten hinweg
 	reason string
 	timer  *time.Timer
+	retry  time.Time // frühester nächster Einschaltversuch ohne Monitor
 }
+
+// virtualRetry: Abstand zwischen Einschaltversuchen, solange kein Monitor da ist (Variable für Tests).
+var virtualRetry = 5 * time.Minute
 
 // SetVirtualCtl richtet die Steuerung ein. stateFile: Datei für den Grund (leer = nur im Speicher).
 func (rm *Remote) SetVirtualCtl(c VirtualCtl, stateFile string) {
@@ -51,7 +55,11 @@ func (rm *Remote) SetVirtualCtl(c VirtualCtl, stateFile string) {
 		}
 	}
 	if st := c.Query(); st.Enabled && v.reason == "" {
-		v.reason = "always" // von außen (z. B. vor dem Update) eingeschaltet: nicht eigenmächtig abschalten
+		v.reason = "always"
+		if headless(rm.d) { // am Anmeldebildschirm mangels Monitor eingeschaltet
+			v.reason = "auto"
+		}
+		// sonst von außen (z. B. vor dem Update) eingeschaltet: nicht eigenmächtig abschalten
 	}
 	if v.reason == "session" { // Agent wurde während einer Sitzung beendet
 		v.armLocked(rm)
@@ -218,8 +226,16 @@ func (rm *Remote) checkHeadless() {
 	if !st.Installed {
 		return
 	}
+	if st.Enabled {
+		v.retry = time.Time{}
+	}
 	switch {
 	case headless(rm.d) && !st.Enabled:
+		// Startet der Treiber nicht, hilft alle 15 Sekunden ein neuer Versuch nicht – seltener probieren
+		if time.Now().Before(v.retry) {
+			return
+		}
+		v.retry = time.Now().Add(virtualRetry)
 		if err := v.ctl.SetEnabled(true); err != nil {
 			log.Printf("Virtueller Monitor: Einschalten ohne angeschlossenen Monitor fehlgeschlagen: %v", err)
 		} else {
@@ -244,9 +260,19 @@ func (rm *Remote) waitVirtual() error {
 		if rm.virt.ctl.Query().Enabled && virtualReady(rm.Monitors()) {
 			return nil
 		}
-		if attempt == 8 || attempt == 20 {
+		if attempt == 8 {
+			if msg := vdisplay.ProblemText(rm.virt.ctl.Query().Problem); msg != "" {
+				return errors.New(msg)
+			}
+		}
+		if attempt == 8 || attempt == 16 {
 			if d, ok := rm.d.(interface{ ExtendVirtual() }); ok {
 				d.ExtendVirtual()
+			}
+		}
+		if attempt == 24 { // z. B. gespiegelt: wie Windows+P → „Erweitern“, nur bei höchstens einem echten Monitor
+			if d, ok := rm.d.(interface{ ExtendTopology() }); ok {
+				d.ExtendTopology()
 			}
 		}
 		time.Sleep(250 * time.Millisecond)

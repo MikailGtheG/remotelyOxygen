@@ -150,6 +150,8 @@ func runWithTray(srv *http.Server, ln net.Listener, ws *web.Server) {
 	}
 	proc := syscall.NewCallback(func(h, msg, w, l uintptr) uintptr {
 		switch {
+		case msg == 0x138 && l == banner.button && l != 0: // WM_CTLCOLORSTATIC
+			return banner.closeColors(w)
 		case msg == 0xf: // WM_PAINT
 			banner.paint()
 		case msg == 0x14: // WM_ERASEBKGND

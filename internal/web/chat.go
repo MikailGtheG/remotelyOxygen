@@ -116,8 +116,12 @@ func (s *Server) sendPeer(sess *auth.Session, r *http.Request, text string) (cha
 	if v.ClientUser != "" {
 		label = v.ClientUser
 	}
-	if v.ClientComputer != "" {
-		label += " · " + v.ClientComputer
+	// Ohne Helfer bleiben Rechnername (DNS) oder IP-Adresse, sonst sähen alle Sitzungen eines Kontos gleich aus
+	for _, from := range []string{v.ClientComputer, v.Host, v.IP} {
+		if from != "" {
+			label += " · " + from
+			break
+		}
 	}
 	return s.chat.SendPeer("#"+peer[:6]+" · "+label, text, peer)
 }

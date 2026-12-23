@@ -238,6 +238,13 @@ func emitChar(r rune, withMods bool, out *[]KeyAction) {
 	*out = append(*out, KeyAction{Rune: r})
 }
 
+// IsLock erkennt Windows+L. Windows nimmt diesen Tastengriff nur von einer echten Tastatur an,
+// eingespeist bleibt er wirkungslos. Der Agent sperrt deshalb direkt (LockWorkStation).
+func IsLock(acts []KeyAction) bool {
+	return len(acts) == 4 && acts[0].VK == vkLWin && acts[0].Down && acts[1].VK == 'L' && acts[1].Down &&
+		acts[2].VK == 'L' && !acts[2].Down && acts[3].VK == vkLWin && !acts[3].Down
+}
+
 // runKeys führt Schritte auf dem Desktop aus.
 func RunKeys(d Desktop, acts []KeyAction) error {
 	for _, a := range acts {
