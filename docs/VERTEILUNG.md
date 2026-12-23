@@ -17,7 +17,6 @@ Gruppenrichtlinie, Intune, PDQ, SCCM oder PowerShell-Remoting.
 | `/USER=DOMÄNE\name` | Konto, bei dessen Anmeldung der Agent startet | wer installiert; als SYSTEM: das angemeldete Konto |
 | `/MERGETASKS="!firewall"` | Windows-Firewall nicht öffnen | Firewall wird geöffnet (private und Domänennetze) |
 | `/MERGETASKS="desktop"` | Desktop-Verknüpfung anlegen | keine |
-| `/MERGETASKS="helper"` | Oxygen-Helfer bei jeder Anmeldung starten (siehe [HELFER.md](HELFER.md)) | Helfer liegt bei, startet aber nicht |
 | `/DIR="D:\Tools\remotelyOxygen"` | anderer Programmordner | `C:\Program Files\remotelyOxygen` |
 | `/LOG="C:\Temp\oxygen-setup.log"` | Protokoll der Installation | keins |
 | `/RESULT="C:\Temp\oxygen.ini"` | Ergebnisdatei für Skripte (siehe unten) | keine |

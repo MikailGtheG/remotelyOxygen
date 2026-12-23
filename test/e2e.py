@@ -366,6 +366,26 @@ def main():
                 c.width = i.naturalWidth; c.height = i.naturalHeight; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
                 const d = g.getImageData(c.width/2 + 1, c.height/2 + 8, 1, 1).data; return [d[0], d[1], d[2]]; }""")
             check(px[0] > 200 and px[1] > 200 and px[2] > 200, f"Mausbewegung kommt an (Zeiger im Bild, Pixel {px})")
+            # AltGr (@ € \\ auf deutscher Tastatur): Browser melden ctrlKey/altKey dabei als false, die Tasten bleiben aber gehalten
+            sent = []
+            with page.expect_websocket(lambda w: "/api/remote/input" in w.url) as wsi:
+                page.goto(URL + "/#/dashboard"); page.goto(URL + "/#/remote")
+            wsi.value.on("framesent", lambda f: sent.append(json.loads(f)) if f.startswith("{") else None)
+            wait_js("document.querySelector('.rbar .dot') && document.querySelector('.rbar .dot').classList.contains('ok')")
+            page.focus("img.screen")
+            sent.clear()
+            page.evaluate("""() => { const i = document.querySelector('img.screen');
+                const ev = (t, code, key, o) => i.dispatchEvent(new KeyboardEvent(t, { code, key, bubbles: true, cancelable: true, ...o }));
+                const g = { modifierAltGraph: true };
+                ev('keydown', 'ControlLeft', 'Control', { ctrlKey: true }); ev('keydown', 'AltRight', 'AltGraph', g);
+                ev('keydown', 'KeyQ', '@', g); ev('keyup', 'KeyQ', '@', g);
+                ev('keyup', 'ControlLeft', 'Control', g); ev('keyup', 'AltRight', 'AltGraph', {}); }""")
+            time.sleep(0.4)
+            keys = [m["t"] + ":" + m["c"] for m in sent if m["t"] in ("kd", "ku")]
+            check(keys == ["kd:ControlLeft", "kd:AltRight", "kd:KeyQ", "ku:KeyQ", "ku:ControlLeft", "ku:AltRight"], f"AltGr bleibt bis nach dem Zeichen gedrückt {keys}")
+            wait_js("document.querySelector('img.screen').naturalWidth > 0")
+            wait_js("!document.querySelector('.connect')")
+            box = page.locator("img.screen").bounding_box()
             # Lupe: an, Zoomstufe, Canvas folgt der Maus, Klicks gehen weiter durch
             page.click("button[title^='Lupe']")
             page.mouse.move(box["x"] + 80, box["y"] + 60)

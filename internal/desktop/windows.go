@@ -7,6 +7,7 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"strings"
 	"sync"
@@ -40,6 +41,7 @@ var (
 	procSendSAS                       = sasDLL.NewProc("SendSAS")
 	procOpenInputDesktop              = user32.NewProc("OpenInputDesktop")
 	procCloseDesktop                  = user32.NewProc("CloseDesktop")
+	procLockWorkStation               = user32.NewProc("LockWorkStation")
 	procGetUserObjectInformationW     = user32.NewProc("GetUserObjectInformationW")
 )
 
@@ -352,6 +354,12 @@ func (d *winDesktop) Key(vk uint16, down bool) {
 // Shortcut übergibt den gesamten Tastengriff ohne dazwischenliegende Eingaben an Windows.
 func (d *winDesktop) Shortcut(actions []KeyAction) error {
 	if len(actions) == 0 {
+		return nil
+	}
+	if IsLock(actions) {
+		if r, _, err := procLockWorkStation.Call(); r == 0 {
+			return fmt.Errorf("Sperren fehlgeschlagen: %v", err)
+		}
 		return nil
 	}
 	events := make([]input, 0, len(actions))

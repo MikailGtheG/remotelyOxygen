@@ -120,3 +120,5 @@ func platformInfo() map[string]interface{}           { return map[string]interfa
 func cpuMem() (float64, float64)                     { return 12, 34 }
 func startNotice()                                   {}
 func updateNotice(rm *remote)                        { log.Printf("Hinweis: %q", rm.noticeText()) }
+
+func lockStation() error { return nil }

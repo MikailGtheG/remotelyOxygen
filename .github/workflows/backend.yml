@@ -80,6 +80,23 @@ jobs:
           cache: false
       - run: go test -run "^TestWindowsDrive$" ./internal/files
       - run: go test -timeout 120s ./internal/auth ./internal/web ./internal/update ./internal/desktop ./internal/sys ./internal/term
+      # Tastengriffe gegen die echte Windows-Shell, danach Chatfenster und Hinweis als Bild
+      - name: Tastengriffe und lokale Fenster
+        shell: pwsh
+        run: |
+          $env:OXY_TEST_KEYS = '1'
+          go test -count=1 -timeout 90s -v -run '^TestShortcutsReachShell$' ./internal/desktop
+          $keys = $LASTEXITCODE
+          $env:OXY_TEST_UI = "$env:RUNNER_TEMP\lokale-fenster.png"
+          go test -count=1 -timeout 60s -v -run '^TestLocalWindows$' ./cmd/oxygen-agent
+          if ($keys -or $LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: lokale-fenster
+          path: ${{ runner.temp }}/lokale-fenster.png
+          if-no-files-found: ignore
+          retention-days: 7
   legacy:
     runs-on: ubuntu-latest
     timeout-minutes: 15

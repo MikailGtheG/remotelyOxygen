@@ -44,9 +44,18 @@ func RestartHelper(pid int, task string, args []string) {
 		syscall.CloseHandle(h)
 	}
 	time.Sleep(time.Second)
-	run := exec.Command("schtasks.exe", "/Run", "/TN", task)
-	run.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
-	if run.Run() == nil {
+	schtasks := func(action, name string) error {
+		run := exec.Command("schtasks.exe", action, "/TN", name)
+		run.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+		return run.Run()
+	}
+	if schtasks("/Run", task) == nil {
+		// Der integrierte Helfer nutzt dieselbe Programmdatei: ebenfalls auf die neue Fassung bringen.
+		// Ohne Helferaufgabe (ältere Installation) schlägt das folgenlos fehl.
+		if schtasks("/End", task+"-Helfer") == nil {
+			time.Sleep(time.Second)
+			_ = schtasks("/Run", task+"-Helfer")
+		}
 		return
 	}
 	exe, err := os.Executable()

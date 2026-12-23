@@ -163,11 +163,16 @@ switch ($Action) {
 
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 `
             -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+        # Der Dienst startet beide Aufgaben bei der Anmeldung genau einmal. Kommt er damit zu früh (Sitzung noch
+        # nicht bereit), greift dieser Auslöser. Doppelte Starts verhindert IgnoreNew.
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
         Register-ScheduledTask -TaskName $task -Force -Settings $settings `
             -Action (New-ScheduledTaskAction -Execute $Bin -Argument "-session -data `"$Data`"") `
+            -Trigger $trigger `
             -Principal (New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest) | Out-Null
         Register-ScheduledTask -TaskName $helperTask -Force -Settings $settings `
             -Action (New-ScheduledTaskAction -Execute $Bin -Argument '-helper') `
+            -Trigger $trigger `
             -Principal (New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited) | Out-Null
         if (!(Test-Path -LiteralPath $serviceExe -PathType Leaf)) { throw 'Programmdatei des Startdienstes fehlt' }
         if (!(Get-OxygenService)) {
@@ -176,6 +181,9 @@ switch ($Action) {
         } else {
             Set-Service -Name $task -StartupType Automatic
         }
+        # Agent und Helfer beenden sich, wenn der Dienst steht. Nach einem Absturz startet Windows ihn neu.
+        & "$env:SystemRoot\System32\sc.exe" failure $task reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Null
+        if ($LASTEXITCODE) { throw 'Neustartverhalten des Startdienstes konnte nicht gesetzt werden' }
         Start-Service -Name $task
         (Get-Service -Name $task).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     }

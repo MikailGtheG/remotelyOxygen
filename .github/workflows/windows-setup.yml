@@ -5,7 +5,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: ['deploy/windows/**', 'cmd/oxygen-setup/**', 'scripts/setup.ps1', 'scripts/fetch-vdd.ps1', 'internal/vdisplay/**', 'cmd/oxygen-helper/**', '.github/workflows/windows-setup.yml']
+    paths: ['deploy/windows/**', 'cmd/oxygen-setup/**', 'scripts/setup.ps1', 'scripts/fetch-vdd.ps1', 'internal/vdisplay/**', 'cmd/oxygen-helper/**', 'cmd/oxygen-service/**', 'cmd/oxygen-agent/**', 'internal/helperui/**', 'internal/desktop/**', 'internal/remote/**', '.github/workflows/windows-setup.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -15,6 +15,7 @@ import { startChat, stopChat } from './chat.js';
 
 if (!window.fetch || !window.WebSocket || !window.Promise || !window.AbortController ||
     !window.TextDecoder || !Element.prototype.replaceChildren) {
+  document.getElementById('browser-check')?.classList.add('show');
   throw new Error('Nicht unterstützter Browser');
 }
 document.getElementById('browser-check')?.remove();

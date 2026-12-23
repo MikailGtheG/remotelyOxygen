@@ -455,6 +455,9 @@ func (rm *remote) watch(ws *xp.WS, me string, stop chan struct{}) {
 }
 
 func runKeys(acts []xp.KeyAction) error {
+	if xp.IsLock(acts) {
+		return lockStation()
+	}
 	for _, a := range acts {
 		switch {
 		case a.CAD:

@@ -9,7 +9,10 @@
 // Einstellungen liegen im schreibgeschützten Programmordner statt in C:\VirtualDisplayDriver.
 package vdisplay
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // HardwareID des Geräts (Root-Enumerator).
 const HardwareID = `Root\MttVDD`
@@ -20,6 +23,29 @@ type State struct {
 	Enabled   bool   `json:"enabled"`
 	Ready     bool   `json:"ready"`
 	Reason    string `json:"reason,omitempty"` // warum aktiv: "auto" (kein Monitor) oder "session"
+	// Problem: Code des Geräte-Managers (0 = keiner, 22 = ausgeschaltet)
+	Problem uint32 `json:"problem,omitempty"`
+}
+
+// ProbDisabled: Gerät ist ausgeschaltet – der normale Ruhezustand.
+const ProbDisabled = 22
+
+// ProblemText erklärt einen Gerätefehler; leer, wenn keiner vorliegt.
+func ProblemText(code uint32) string {
+	hint := ""
+	switch code {
+	case 0, ProbDisabled:
+		return ""
+	case 14:
+		hint = "Windows muss neu gestartet werden"
+	case 28:
+		hint = "Treiber fehlt, bitte das Setup mit „Virtuellen Monitor bereitstellen“ erneut ausführen"
+	case 52:
+		hint = "Windows akzeptiert die Signatur des Treibers nicht"
+	default:
+		hint = "Gerät konnte nicht starten"
+	}
+	return fmt.Sprintf("Virtueller Monitor: %s (Geräte-Manager-Code %d)", hint, code)
 }
 
 var ErrNotInstalled = errors.New("Der virtuelle Monitor ist nicht installiert (Setup: Aufgabe „Virtueller Monitor“)")

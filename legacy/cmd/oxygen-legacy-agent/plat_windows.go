@@ -9,6 +9,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"os"
 	"runtime"
@@ -40,6 +41,7 @@ var (
 	pCloseDesktop        = user32.NewProc("CloseDesktop")
 	pEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	pGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
+	pLockWorkStation     = user32.NewProc("LockWorkStation")
 	pMessageBoxW         = user32.NewProc("MessageBoxW")
 	pCreateWindowExW     = user32.NewProc("CreateWindowExW")
 	pShowWindow          = user32.NewProc("ShowWindow")
@@ -669,4 +671,12 @@ func defaultDataDir() string {
 func isAdmin() bool {
 	r, _, _ := pIsUserAnAdmin.Call()
 	return r != 0
+}
+
+// lockStation sperrt die Sitzung (Windows+L lässt sich nicht als Tastendruck einspeisen).
+func lockStation() error {
+	if r, _, err := pLockWorkStation.Call(); r == 0 {
+		return fmt.Errorf("Sperren fehlgeschlagen: %v", err)
+	}
+	return nil
 }

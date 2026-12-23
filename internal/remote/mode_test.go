@@ -154,3 +154,16 @@ func TestIndependentDisplays(t *testing.T) {
 		t.Fatal("Zweiter Bildschirm nicht zurückgesetzt")
 	}
 }
+
+// Eine umgestellte Anzeige verschwindet (virtueller Monitor aus): kein Fehler, kein Rest für später.
+func TestRestoreVanishedDisplay(t *testing.T) {
+	d := &independentModeDesk{}
+	rm := New(d)
+	rm.changed = map[string]bool{"weg": true}
+	if err := rm.RestoreDisplay("weg"); err != nil || len(rm.changed) != 0 {
+		t.Fatalf("%v, %v", err, rm.changed)
+	}
+	if err := rm.RestoreDisplay("weg"); err == nil {
+		t.Fatal("Unbekannte Anzeige akzeptiert")
+	}
+}

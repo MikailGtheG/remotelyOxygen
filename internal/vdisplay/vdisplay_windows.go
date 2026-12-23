@@ -39,6 +39,7 @@ const (
 	difRegisterDevice = 0x19
 	dicsEnable        = 1
 	dicsDisable       = 2
+	dicsPropChange    = 3
 	dicsFlagGlobal    = 1
 	dicdGenerateID    = 1
 	installFlagForce  = 1
@@ -139,6 +140,8 @@ func Query() State {
 		if r, _, _ := procGetDevNodeStatus.Call(uintptr(unsafe.Pointer(&status)), uintptr(unsafe.Pointer(&problem)), uintptr(d.DevInst), 0); r == 0 {
 			if status&dnStarted != 0 && status&dnHasProblem == 0 && problem == 0 {
 				st.Enabled = true
+			} else if status&dnHasProblem != 0 {
+				st.Problem = problem
 			}
 		}
 		return nil
@@ -151,6 +154,10 @@ func SetEnabled(on bool) error {
 	state := uint32(dicsDisable)
 	if on {
 		state = dicsEnable
+		// Eingeschaltet, aber mit Fehler stehen geblieben: Einschalten ändert nichts, das Gerät braucht einen Neustart
+		if st := Query(); st.Problem != 0 && st.Problem != ProbDisabled {
+			state = dicsPropChange
+		}
 	}
 	err := withDevice(func(h uintptr, d *devInfoData) error {
 		p := propChangeParams{Header: classInstallHeader{Size: uint32(unsafe.Sizeof(classInstallHeader{})), Function: difPropertyChange},

@@ -115,6 +115,10 @@ func (rm *Remote) RestoreDisplay(device string) error {
 func (rm *Remote) restoreLocked(device string) error {
 	md := rm.moder(device)
 	if md == nil {
+		if rm.changed[device] { // Anzeige inzwischen weg (z. B. virtueller Monitor aus): nichts zurückzusetzen
+			delete(rm.changed, device)
+			return nil
+		}
 		return ErrNoModes
 	}
 	if !rm.changed[device] {

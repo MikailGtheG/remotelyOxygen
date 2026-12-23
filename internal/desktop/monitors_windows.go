@@ -18,6 +18,7 @@ var (
 	procEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	procGetMonitorInfoW     = user32.NewProc("GetMonitorInfoW")
 	procEnumDisplayDevicesW = user32.NewProc("EnumDisplayDevicesW")
+	procSetDisplayConfig    = user32.NewProc("SetDisplayConfig")
 )
 
 type rect32 struct{ Left, Top, Right, Bottom int32 }
@@ -114,6 +115,31 @@ func (d *winDesktop) Monitors() []Monitor {
 		return list[i].Y < list[j].Y
 	})
 	return list
+}
+
+// ExtendTopology schaltet die Anzeige auf „Erweitern“. Das löst eine gemerkte Spiegelung mit dem virtuellen
+// Monitor. Bei mehreren echten Monitoren geschieht nichts, damit deren Anordnung erhalten bleibt.
+func (d *winDesktop) ExtendTopology() {
+	physical := 0
+	for name, a := range adapters() {
+		if strings.Contains(strings.ToLower(syscall.UTF16ToString(a[0].ID[:])), "mttvdd") {
+			continue
+		}
+		ptr, err := syscall.UTF16PtrFromString(name)
+		if err != nil {
+			continue
+		}
+		for i := uint32(0); i < 16; i++ {
+			mon := displayDevice{Cb: uint32(unsafe.Sizeof(displayDevice{}))}
+			if r, _, _ := procEnumDisplayDevicesW.Call(uintptr(unsafe.Pointer(ptr)), uintptr(i), uintptr(unsafe.Pointer(&mon)), 0); r == 0 {
+				break
+			}
+			physical++
+		}
+	}
+	if physical <= 1 {
+		procSetDisplayConfig.Call(0, 0, 0, 0, 0x84) // SDC_APPLY | SDC_TOPOLOGY_EXTEND
+	}
 }
 
 // ExtendVirtual hängt einen noch nicht aktiven MttVDD-Ausgang rechts an den Desktop.
