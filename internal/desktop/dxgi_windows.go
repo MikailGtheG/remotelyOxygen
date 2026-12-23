@@ -95,7 +95,7 @@ type mappedTex struct {
 type dxgiOutput struct {
 	device, context, dupl, staging *dxObj
 	rect                           image.Rectangle // im virtuellen Desktop, Bildschirmkoordinaten
-	have                           bool
+	have, asked                    bool // have: DXGI hat mindestens ein echtes Bild geliefert
 }
 
 type dxgiCapture struct {
@@ -234,32 +234,49 @@ var errNoFrame = errors.New("noch kein Bild")
 
 // capture liefert den ganzen Desktop. Ändert sich nichts, kommt dasselbe Bild noch einmal; ein geliefertes
 // Bild wird nie nachträglich verändert.
-func (c *dxgiCapture) capture() (*image.RGBA, error) {
+//
+// Windows liefert über DXGI erst etwas, wenn sich eine Anzeige ändert. Solange noch keine ein Bild gebracht hat,
+// kommt errNoFrame; die Duplizierungen bleiben dabei offen. Sobald eine liefert, werden die noch ruhigen einmal
+// aus seed (GDI) gefüllt: Was sich danach dort ändert, meldet DXGI.
+func (c *dxgiCapture) capture(seed func() (*image.RGBA, error)) (*image.RGBA, error) {
 	changed := make([]bool, len(c.outputs))
-	any := false
+	any, ready := false, 0
 	for i, o := range c.outputs {
 		timeout := 0
-		if !o.have {
-			timeout = 200
+		if !o.asked {
+			o.asked, timeout = true, 100
 		}
 		ch, err := o.acquire(timeout)
 		if err != nil {
 			return nil, err
 		}
-		if !o.have {
-			return nil, errNoFrame
-		}
 		changed[i], any = ch, any || ch
+		if o.have {
+			ready++
+		}
+	}
+	if ready == 0 {
+		return nil, errNoFrame
 	}
 	if !any && c.last != nil {
 		return c.last, nil
 	}
 	img := image.NewRGBA(image.Rect(0, 0, c.screen.Dx(), c.screen.Dy()))
-	if c.last != nil {
+	switch {
+	case c.last != nil:
 		copy(img.Pix, c.last.Pix)
+	case ready < len(c.outputs):
+		first, err := seed()
+		if err != nil {
+			return nil, err
+		}
+		if first.Rect != img.Rect {
+			return nil, errors.New("Desktopgröße geändert")
+		}
+		copy(img.Pix, first.Pix)
 	}
 	for i, o := range c.outputs {
-		if !changed[i] && c.last != nil {
+		if !o.have || (c.last != nil && !changed[i]) {
 			continue
 		}
 		if err := o.copyTo(img, o.rect.Min.Sub(c.screen.Min)); err != nil {

@@ -226,6 +226,12 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 	if img := d.captureDXGI(image.Rect(d.vx, d.vy, d.vx+vw, d.vy+vh)); img != nil {
 		return img, nil
 	}
+	return d.captureGDI()
+}
+
+// captureGDI nimmt über BitBlt auf; d.mu ist gehalten, die Geometrie gelesen.
+func (d *winDesktop) captureGDI() (*image.RGBA, error) {
+	vw, vh := d.vw, d.vh
 	screen, _, _ := procGetDC.Call(0)
 	if screen == 0 {
 		return nil, errors.New("GetDC fehlgeschlagen")
@@ -287,9 +293,13 @@ func (d *winDesktop) captureDXGI(screen image.Rectangle) *image.RGBA {
 	}
 	if err == nil {
 		var img *image.RGBA
-		if img, err = d.dxgi.capture(); err == nil {
+		if img, err = d.dxgi.capture(d.captureGDI); err == nil {
 			d.note("DXGI")
 			return img
+		}
+		if err == errNoFrame { // Verbindung behalten, bis sich das Bild ändert
+			d.note("GDI (DXGI wartet auf die erste Bildänderung)")
+			return nil
 		}
 		d.dxgi.close()
 		d.dxgi = nil

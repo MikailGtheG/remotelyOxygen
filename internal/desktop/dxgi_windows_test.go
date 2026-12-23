@@ -28,7 +28,7 @@ func TestDXGICapture(t *testing.T) {
 	defer c.close()
 	var img *image.RGBA
 	for range 20 {
-		if img, err = c.capture(); err != errNoFrame {
+		if img, err = c.capture(nil); err != errNoFrame {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -41,7 +41,7 @@ func TestDXGICapture(t *testing.T) {
 		t.Fatalf("Größe %v statt %v", img.Rect, screen)
 	}
 	for range 30 {
-		if _, err := c.capture(); err != nil {
+		if _, err := c.capture(nil); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(10 * time.Millisecond)
