@@ -2,8 +2,8 @@
 
 package desktop
 
-// Nachgebildeter Desktop für Entwicklung und Tests auf Linux/macOS: zeichnet ein Testbild,
-// Mauszeiger und gedrückte Tasten, und protokolliert alle Eingaben.
+// Nachgebildeter Desktop für Entwicklung und Tests auf Linux/macOS: zeichnet ein Testbild und
+// gedrückte Tasten, liefert den Mauszeiger getrennt und protokolliert alle Eingaben.
 
 import (
 	"fmt"
@@ -132,20 +132,28 @@ func (f *FakeDesktop) Capture() (*image.RGBA, error) {
 		}
 		fill(img, 10+i*30, 10, 34+i*30, 34, c)
 	}
-	// Mauszeiger (weißes Dreieck mit schwarzem Rand)
-	for dy := 0; dy < 18; dy++ {
-		for dx := 0; dx <= dy/2+1; dx++ {
-			px, py := f.x+dx, f.y+dy
-			if px < f.W && py < f.H {
-				c := color.RGBA{255, 255, 255, 255}
-				if dx == 0 || dx == dy/2+1 || dy == 17 {
-					c = color.RGBA{0, 0, 0, 255}
-				}
-				img.SetRGBA(px, py, c)
+	return img, nil
+}
+
+// fakeArrow: weißes Dreieck mit schwarzem Rand.
+var fakeArrow = func() *CursorShape {
+	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := range 18 {
+		for x := 0; x <= y/2+1; x++ {
+			c := color.NRGBA{255, 255, 255, 255}
+			if x == 0 || x == y/2+1 || y == 17 {
+				c = color.NRGBA{0, 0, 0, 255}
 			}
+			img.SetNRGBA(x, y, c)
 		}
 	}
-	return img, nil
+	return newShape(img, 0, 0)
+}()
+
+func (f *FakeDesktop) Cursor() (Cursor, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return Cursor{X: f.x, Y: f.y, Shape: fakeArrow}, nil
 }
 
 func fill(img *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {

@@ -47,6 +47,7 @@ func (d *secureDesktop) Monitors() []Monitor                { return d.r.Monitor
 func (d *secureDesktop) SecureActive() bool                 { return d.r.SecureActive() }
 func (d *secureDesktop) InputDesktopSecure() bool           { return d.r.InputDesktopSecure() }
 func (d *secureDesktop) Capture() (*image.RGBA, error)      { return d.r.Capture() }
+func (d *secureDesktop) Cursor() (Cursor, error)            { return d.r.Cursor() }
 func (d *secureDesktop) MouseMove(x, y int)                 { d.r.MouseMove(x, y) }
 func (d *secureDesktop) MouseMovePrimary(x, y int)          { d.r.MouseMovePrimary(x, y) }
 func (d *secureDesktop) MouseButton(btn int, down bool)     { d.r.MouseButton(btn, down) }

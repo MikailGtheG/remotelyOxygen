@@ -2,6 +2,8 @@ package remote
 
 import (
 	"image"
+	"sync"
+	"time"
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
 )
@@ -22,7 +24,7 @@ func (rm *Remote) viewOf(mon int) view {
 	if mon < 0 || vw <= 0 || vh <= 0 {
 		return v
 	}
-	list := desktop.Monitors(rm.d)
+	list := rm.monitorsCached()
 	if mon >= len(list) || len(list) < 2 {
 		return v
 	}
@@ -108,7 +110,36 @@ func (v view) marks(ms []mark) []mark {
 	return out
 }
 
-// Monitors für den Viewer (Reihenfolge = Nummer für "mon").
-func (rm *Remote) Monitors() []desktop.Monitor { return desktop.Monitors(rm.d) }
+// Monitors für den Viewer (Reihenfolge = Nummer für "mon"), immer frisch gelesen.
+func (rm *Remote) Monitors() []desktop.Monitor {
+	list := desktop.Monitors(rm.d)
+	vw, vh, _, _ := rm.d.Screens()
+	rm.mons.mu.Lock()
+	rm.mons.list, rm.mons.vw, rm.mons.vh, rm.mons.at = list, vw, vh, time.Now()
+	rm.mons.mu.Unlock()
+	return list
+}
+
+// monitorCache: Windows braucht für die Monitorliste mehrere Millisekunden. Bei jeder Mausbewegung und jedem Bild
+// neu zu fragen, wäre spürbar.
+type monitorCache struct {
+	mu     sync.Mutex
+	list   []desktop.Monitor
+	vw, vh int
+	at     time.Time
+}
+
+const monitorLife = 500 * time.Millisecond
+
+func (rm *Remote) monitorsCached() []desktop.Monitor {
+	vw, vh, _, _ := rm.d.Screens()
+	rm.mons.mu.Lock()
+	list, ok := rm.mons.list, rm.mons.vw == vw && rm.mons.vh == vh && time.Since(rm.mons.at) < monitorLife
+	rm.mons.mu.Unlock()
+	if ok {
+		return list
+	}
+	return rm.Monitors()
+}
 
 func (rm *Remote) monitorInfo() []desktop.Monitor { return rm.Monitors() }

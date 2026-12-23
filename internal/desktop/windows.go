@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -40,6 +41,7 @@ var (
 	procDeleteObject                  = gdi32.NewProc("DeleteObject")
 	procDeleteDC                      = gdi32.NewProc("DeleteDC")
 	procGdiFlush                      = gdi32.NewProc("GdiFlush")
+	procGetObjectW                    = gdi32.NewProc("GetObjectW")
 	procSendSAS                       = sasDLL.NewProc("SendSAS")
 	procOpenInputDesktop              = user32.NewProc("OpenInputDesktop")
 	procCloseDesktop                  = user32.NewProc("CloseDesktop")
@@ -50,6 +52,7 @@ var (
 const (
 	smCXScreen        = 0
 	smCYScreen        = 1
+	smMousePresent    = 19
 	smXVirtualScreen  = 76
 	smYVirtualScreen  = 77
 	smCXVirtualScreen = 78
@@ -58,6 +61,9 @@ const (
 	srcCopy    = 0x00CC0020
 	captureBlt = 0x40000000
 	diNormal   = 3
+
+	cursorShowing    = 1
+	cursorSuppressed = 2
 
 	inputMouse    = 0
 	inputKeyboard = 1
@@ -116,6 +122,13 @@ type iconInfo struct {
 	Color    uintptr
 }
 
+// bitmapObject entspricht BITMAP (32 Byte auf 64 Bit).
+type bitmapObject struct {
+	Type, Width, Height, WidthBytes int32
+	Planes, BitsPixel               uint16
+	Bits                            uintptr
+}
+
 type mouseInput struct {
 	Dx, Dy    int32
 	MouseData uint32
@@ -139,7 +152,8 @@ type input struct {
 }
 
 func init() {
-	if unsafe.Sizeof(input{}) != 40 || unsafe.Sizeof(mouseInput{}) != 32 || unsafe.Sizeof(cursorInfo{}) != 24 {
+	if unsafe.Sizeof(input{}) != 40 || unsafe.Sizeof(mouseInput{}) != 32 || unsafe.Sizeof(cursorInfo{}) != 24 ||
+		unsafe.Sizeof(bitmapObject{}) != 32 {
 		panic("unerwartete Strukturgrößen für SendInput/GetCursorInfo")
 	}
 }
@@ -150,6 +164,11 @@ type winDesktop struct {
 	bits           unsafe.Pointer
 	bw, bh         int
 	vx, vy, vw, vh int
+
+	curMu     sync.Mutex // getrennt von mu: Zeiger und Eingaben warten nie auf eine Aufnahme
+	curHandle uintptr
+	curAt     time.Time
+	curShape  *CursorShape
 }
 
 func New() (Desktop, error) {
@@ -225,37 +244,92 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 		uintptr(d.vx), uintptr(d.vy), srcCopy|captureBlt); r == 0 {
 		return nil, errors.New("BitBlt fehlgeschlagen (Sperrbildschirm oder UAC-Dialog aktiv?)")
 	}
-	d.drawCursor()
 	procGdiFlush.Call()
 
 	src := unsafe.Slice((*byte)(d.bits), vw*vh*4)
 	img := image.NewRGBA(image.Rect(0, 0, vw, vh))
-	dst := img.Pix
-	for i := 0; i < len(src); i += 4 { // BGRA → RGBA
-		dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i+2], src[i+1], src[i], 255
-	}
+	Rows(vh, func(from, to int) { bgraToRGBA(img.Pix[from*vw*4:to*vw*4], src[from*vw*4:to*vw*4]) })
 	return img, nil
 }
 
-func (d *winDesktop) drawCursor() {
+// Cursor liefert Position und Form des Zeigers, ohne auf eine laufende Aufnahme zu warten.
+func (d *winDesktop) Cursor() (Cursor, error) {
 	ci := cursorInfo{Size: uint32(unsafe.Sizeof(cursorInfo{}))}
-	if r, _, _ := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); r == 0 || ci.Flags&1 == 0 || ci.Cursor == 0 {
-		return
+	if r, _, err := procGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); r == 0 {
+		return Cursor{}, fmt.Errorf("GetCursorInfo: %w", err)
 	}
-	var hx, hy int
+	c := Cursor{X: int(ci.Pos.X) - metric(smXVirtualScreen), Y: int(ci.Pos.Y) - metric(smYVirtualScreen)}
+	if ci.Flags&cursorShowing == 0 {
+		// Ohne angeschlossene Maus oder bei Touch blendet Windows den Zeiger selbst aus. Der Fernbediener braucht ihn trotzdem.
+		c.Hidden = ci.Flags&cursorSuppressed == 0 && metric(smMousePresent) != 0
+		return c, nil
+	}
+	if ci.Cursor == 0 {
+		return c, nil
+	}
+	d.curMu.Lock()
+	defer d.curMu.Unlock()
+	// Windows vergibt Handles neu, deshalb die Form auch bei gleichem Handle gelegentlich nachlesen
+	if ci.Cursor != d.curHandle || time.Since(d.curAt) > time.Second {
+		d.curHandle, d.curAt, d.curShape = ci.Cursor, time.Now(), readShape(ci.Cursor)
+	}
+	c.Shape = d.curShape
+	return c, nil
+}
+
+// readShape zeichnet den Zeiger auf schwarzen und weißen Grund (siehe cursorImage).
+func readShape(cursor uintptr) *CursorShape {
 	var ii iconInfo
-	if r, _, _ := procGetIconInfo.Call(ci.Cursor, uintptr(unsafe.Pointer(&ii))); r != 0 {
-		hx, hy = int(ii.XHotspot), int(ii.YHotspot)
-		if ii.Mask != 0 {
-			procDeleteObject.Call(ii.Mask)
-		}
-		if ii.Color != 0 {
-			procDeleteObject.Call(ii.Color)
-		}
+	if r, _, _ := procGetIconInfo.Call(cursor, uintptr(unsafe.Pointer(&ii))); r == 0 {
+		return nil
 	}
-	x := int(ci.Pos.X) - d.vx - hx
-	y := int(ci.Pos.Y) - d.vy - hy
-	procDrawIconEx.Call(d.memDC, uintptr(x), uintptr(y), ci.Cursor, 0, 0, 0, 0, diNormal)
+	var bm bitmapObject
+	r, _, _ := procGetObjectW.Call(ii.Mask, unsafe.Sizeof(bm), uintptr(unsafe.Pointer(&bm)))
+	if ii.Mask != 0 {
+		procDeleteObject.Call(ii.Mask)
+	}
+	w, h := int(bm.Width), int(bm.Height)
+	if ii.Color != 0 {
+		procDeleteObject.Call(ii.Color)
+	} else {
+		h /= 2 // einfarbig: UND- und XOR-Maske übereinander
+	}
+	if r == 0 || w <= 0 || h <= 0 || w > 256 || h > 256 {
+		return nil
+	}
+	dc, _, _ := procCreateCompatibleDC.Call(0)
+	if dc == 0 {
+		return nil
+	}
+	defer procDeleteDC.Call(dc)
+	bi := bitmapInfo{Header: bitmapInfoHeader{Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})),
+		Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}}
+	var bits unsafe.Pointer
+	bmp, _, _ := procCreateDIBSection.Call(dc, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		return nil
+	}
+	old, _, _ := procSelectObject.Call(dc, bmp)
+	defer func() {
+		procSelectObject.Call(dc, old)
+		procDeleteObject.Call(bmp)
+	}()
+	pix := unsafe.Slice((*byte)(bits), w*h*4)
+	draw := func(bg byte) ([]byte, bool) {
+		procGdiFlush.Call()
+		for i := range pix {
+			pix[i] = bg
+		}
+		r, _, _ := procDrawIconEx.Call(dc, 0, 0, cursor, uintptr(w), uintptr(h), 0, 0, diNormal)
+		procGdiFlush.Call()
+		return append([]byte(nil), pix...), r != 0
+	}
+	black, ok1 := draw(0)
+	white, ok2 := draw(255)
+	if !ok1 || !ok2 {
+		return nil
+	}
+	return newShape(cursorImage(black, white, w, h), int(ii.XHotspot), int(ii.YHotspot))
 }
 
 func sendInputs(ins []input) {
@@ -278,12 +352,9 @@ func keyIn(ki keybdInput) input {
 }
 
 func (d *winDesktop) MouseMove(x, y int) {
-	d.mu.Lock()
-	vw, vh := d.vw, d.vh
-	d.mu.Unlock()
+	// Maße direkt lesen: d.mu ist während jeder Aufnahme belegt und würde die Maus so lange aufhalten.
 	// Absolut auf dem virtuellen Desktop: 0..65535 deckt alle Monitore ab.
-	nx := int32(x * 65535 / max(vw-1, 1))
-	ny := int32(y * 65535 / max(vh-1, 1))
+	nx, ny := absCoord(x, metric(smCXVirtualScreen)), absCoord(y, metric(smCYVirtualScreen))
 	sendInputs([]input{mouseIn(mouseInput{Dx: nx, Dy: ny, Flags: mouseMove | mouseAbsolute | mouseVirtual})})
 }
 
@@ -293,9 +364,7 @@ func (d *winDesktop) Screens() (vw, vh, pw, ph int) {
 
 // MouseMovePrimary: ohne MOUSEEVENTF_VIRTUALDESK beziehen sich 0..65535 auf den Hauptbildschirm.
 func (d *winDesktop) MouseMovePrimary(x, y int) {
-	pw, ph := metric(smCXScreen), metric(smCYScreen)
-	nx := int32(x * 65535 / max(pw-1, 1))
-	ny := int32(y * 65535 / max(ph-1, 1))
+	nx, ny := absCoord(x, metric(smCXScreen)), absCoord(y, metric(smCYScreen))
 	sendInputs([]input{mouseIn(mouseInput{Dx: nx, Dy: ny, Flags: mouseMove | mouseAbsolute})})
 }
 

@@ -37,6 +37,11 @@ func (d *recDesktop) Capture() (*image.RGBA, error) {
 	}
 	return img, nil
 }
+func (d *recDesktop) Cursor() (Cursor, error) {
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.Pix[0] = byte(len(d.name))
+	return Cursor{X: d.w, Y: d.h, Shape: newShape(img, 1, 2)}, nil
+}
 func (d *recDesktop) MouseMove(x, y int)                { d.add("move") }
 func (d *recDesktop) MouseMovePrimary(x, y int)         { d.add("primary") }
 func (d *recDesktop) Screens() (int, int, int, int)     { return d.w, d.h, d.w, d.h }
@@ -133,6 +138,13 @@ func TestSecureRoute(t *testing.T) {
 	}
 	if err := r.Shortcut(make([]KeyAction, 2)); err == nil || err.Error() != "abgelehnt" {
 		t.Fatalf("Fehler des Brokers verloren: %v", err)
+	}
+	wantCur, _ := system.Cursor()
+	for range 3 { // ab dem zweiten Mal kommt nur noch die ID über den Socket
+		c, err := r.Cursor()
+		if err != nil || c.X != 800 || c.Shape == nil || c.Shape.Img == nil || c.Shape.ID != wantCur.Shape.ID || c.Shape.HotY != 2 {
+			t.Fatalf("Zeiger des Brokers: %+v, %v", c, err)
+		}
 	}
 	want, _ := system.Capture()
 	for i := 0; i < 3; i++ {

@@ -53,7 +53,9 @@ In **Phase 1** läuft der Agent noch als Prozess im Benutzerkontext (Aufgabenpla
 | **Go, nur Standardbibliothek** | Speichersicher, ein statisches Binary pro Plattform, kein CGO. Jede fremde Abhängigkeit ist Angriffsfläche in der Lieferkette, deshalb grundsätzlich keine. Windows-APIs werden direkt über `syscall` angesprochen. |
 | **Ausnahme: xterm.js (MIT)** | Ein korrekter VT-Terminal-Renderer ist zu aufwendig und fehleranfällig für einen Eigenbau. Die Bibliothek liegt fest versioniert unter `web/vendor/` (mit Lizenz) und wird nicht zur Laufzeit nachgeladen. |
 | **Web-UI ohne Build-Schritt** | ES-Module, kein Bundler, kein npm zur Laufzeit. Der ausgelieferte Code ist genau der Code im Repo und damit nachprüfbar. |
-| **Bild: MJPEG**, später H.264 per WebCodecs | MJPEG läuft überall und hat geringe Latenz. Unveränderte Bilder werden nicht neu gesendet. |
+| **Bild: MJPEG**, später H.264 per WebCodecs | MJPEG läuft überall und hat geringe Latenz. Unveränderte Bilder werden nicht neu gesendet. Nach Klick, Taste oder Rad nimmt der Agent 300 ms lang im Abstand von 16 ms auf, JPEG entsteht auf mehreren Kernen (`internal/remote/jpeg.go`). |
+| **Mauszeiger getrennt vom Bild** (wie RDP) | Mit `cursor=0` am Bildstrom enthält das Bild keinen Zeiger. Form und fremde Positionen kommen als Nachricht `cur` über den Eingabe-WebSocket, der Browser zeigt den Zeiger selbst. Er folgt der Hand damit ohne Netz- und Bildlaufzeit. |
+| **Auflösung anpassen** | `POST /api/remote/mode` mit `{"fit":true,"w":…,"h":…}` wählt die passendste *angebotene* Auflösung. Echte Monitore können nur, was Grafiktreiber und Monitor anbieten; der virtuelle Monitor bringt viele Zwischengrößen mit (`deploy/windows/vdd/vdd_settings.xml`). |
 | **Eingabe: Scancodes** | Der Browser schickt `KeyboardEvent.code`, der Agent tippt Scancodes. Damit gilt das Tastaturlayout des entfernten Rechners (ß, ü, AltGr). |
 
 ## Schnittstellen (Phase 1)

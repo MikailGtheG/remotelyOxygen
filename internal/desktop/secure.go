@@ -24,6 +24,7 @@ import (
 
 type secureReq struct {
 	Op       string
+	Known    uint64 // Zeigerform, die der Agent schon hat
 	A, B     int
 	Down, X  bool
 	Acts     []KeyAction
@@ -44,6 +45,7 @@ type secureResp struct {
 	W, H    int // Bildgröße, danach folgen W*H*4 Byte RGBA
 	Prompt  CredentialPrompt
 	Screen  screenInfo
+	Cursor  Cursor
 	Data    []byte
 }
 
@@ -109,6 +111,15 @@ func handleSecure(d localDesktop, env secureEnv, q *secureReq) (r secureResp, pi
 		var img *image.RGBA
 		if img, err = d.Capture(); err == nil {
 			r.W, r.H, pix = img.Rect.Dx(), img.Rect.Dy(), img.Pix
+		}
+	case "cursor":
+		p, ok := d.(Pointer)
+		if !ok {
+			err = errNoPointer
+			break
+		}
+		if r.Cursor, err = p.Cursor(); err == nil && r.Cursor.Shape != nil && r.Cursor.Shape.ID == q.Known {
+			r.Cursor.Shape = &CursorShape{ID: q.Known} // Bild nicht noch einmal übertragen
 		}
 	case "move":
 		d.MouseMove(q.A, q.B)
@@ -269,16 +280,18 @@ type secureRoute struct {
 	local         localDesktop
 	home          func() bool // die Sitzung dieses Agenten ist am Gerät
 	view, in, ask secureLink  // getrennt, damit weder Bilder noch Abfragen die Eingaben aufhalten
+	cur           secureLink  // Mauszeiger
 
 	mu     sync.Mutex
 	screen screenInfo
 	at     time.Time
+	shape  *CursorShape // letzte Zeigerform des Brokers
 }
 
 // session: Sitzung, die gerade am Gerät ist. Nur deren Broker wird benutzt.
 func newSecureRoute(d localDesktop, socket string, session func() uint32, home func() bool) *secureRoute {
 	link := func() secureLink { return secureLink{path: socket, session: session} }
-	return &secureRoute{local: d, home: home, view: link(), in: link(), ask: link()}
+	return &secureRoute{local: d, home: home, view: link(), in: link(), ask: link(), cur: link()}
 }
 
 func (d *secureRoute) Away() bool { return !d.home() }
@@ -337,6 +350,41 @@ func (d *secureRoute) Capture() (*image.RGBA, error) {
 		return nil, err
 	}
 	return &image.RGBA{Pix: pix, Stride: r.W * 4, Rect: image.Rect(0, 0, r.W, r.H)}, nil
+}
+
+var errNoPointer = errors.New("Mauszeiger nicht getrennt lesbar")
+
+func (d *secureRoute) Cursor() (Cursor, error) {
+	if !d.SecureActive() {
+		if p, ok := d.local.(Pointer); ok {
+			return p.Cursor()
+		}
+		return Cursor{}, errNoPointer
+	}
+	d.mu.Lock()
+	known := d.shape
+	d.mu.Unlock()
+	q := secureReq{Op: "cursor"}
+	if known != nil {
+		q.Known = known.ID
+	}
+	r, _, err := d.cur.do(q, 2*time.Second)
+	if err != nil {
+		return Cursor{}, err
+	}
+	c := r.Cursor
+	switch {
+	case c.Shape == nil:
+	case c.Shape.Img != nil:
+		d.mu.Lock()
+		d.shape = c.Shape
+		d.mu.Unlock()
+	case known != nil && c.Shape.ID == known.ID:
+		c.Shape = known
+	default:
+		c.Shape = nil
+	}
+	return c, nil
 }
 
 func (d *secureRoute) MouseMove(x, y int) {

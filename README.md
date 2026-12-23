@@ -16,7 +16,7 @@ Die Menüstruktur entspricht RemotelyAnywhere 12, ohne Platzhalter:
 | Bereich | Inhalt | Windows | Linux |
 |---|---|---|---|
 | Dashboard | Systeminformationen, Ereignisse, Prozesse, Netzwerkverkehr, Laufwerke, geplante Tasks, Zugriffe, Hotfixes | ✅ | ✅ |
-| Fernsteuerung | Live-Bild, Maus, Tastatur (Scancodes), Lupe, Zwischenablage, Einpassen/Strecken/1:1, echtes Vollbild, Bildschirmauflösung ändern, **Monitorauswahl (alle oder einzeln)**, **virtueller Monitor** (ohne angeschlossenen Monitor oder unsichtbar am Ort), Whiteboard und Laserpointer, mehrere Fernbediener mit farbigen Mauszeigern, Teilnehmer-Legende (wer von welchem Rechner), Chat-Seitenleiste, Hinweis vor Ort, nur ansehen | ✅ | Phase 3 |
+| Fernsteuerung | Live-Bild, Maus, Tastatur (Scancodes), Lupe, Zwischenablage, Einpassen/Strecken/1:1/**Auflösung ans Fenster anpassen**, **Mauszeiger ohne Verzögerung** (vom Browser gezeichnet, wie RDP), echtes Vollbild, Bildschirmauflösung ändern, **Monitorauswahl (alle oder einzeln)**, **virtueller Monitor** (ohne angeschlossenen Monitor oder unsichtbar am Ort), Whiteboard und Laserpointer, mehrere Fernbediener mit farbigen Mauszeigern, Teilnehmer-Legende (wer von welchem Rechner), Chat-Seitenleiste, Hinweis vor Ort, nur ansehen | ✅ | Phase 3 |
 | Dateitransfer | Zwei-Fenster-Commander wie RA, Fortsetzen, Synchronisieren, ZIP, Editor, ohne Größenlimit; links **alle Laufwerke des eigenen PCs** über den [Oxygen-Helfer](docs/HELFER.md) statt ActiveX | ✅ | ✅ |
 | Desktopfreigabe | Einladungslink für Gäste (einmalig, befristet, wahlweise mit Steuerung) | ✅ | ✅ |
 | Dialog | Chat mit dem lokalen Benutzer: Chatfenster am Rechner, Antworten, Lesebestätigung, ungelesen-Zähler | ✅ | ✅ |

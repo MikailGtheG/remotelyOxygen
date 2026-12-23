@@ -218,6 +218,7 @@ img.screen { display: block; width: 100%; height: 100%; user-select: none; -webk
 img.screen:focus { outline: 2px solid var(--blue); outline-offset: -2px; }
 .remote.fs img.screen:focus { outline: 0; }
 canvas.ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+canvas.ghost { position: absolute; left: 0; top: 0; pointer-events: none; }
 canvas.still { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; } /* letztes Bild während einer Unterbrechung */
 .stage.lens-on img.screen, .stage.drawing img.screen { cursor: crosshair; }
 .nodisplay { margin: auto; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: var(--s2); text-align: center; color: #cfcfcf; font-size: 13px; }

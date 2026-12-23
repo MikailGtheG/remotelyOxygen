@@ -290,6 +290,12 @@ func (rm *Remote) UpdateViewer(owner string, f func(*Viewer)) { rm.board.update(
 // Peers liefert alle verbundenen Teilnehmer mit Farbe, der eigene zuerst; details nur für Admins.
 func (rm *Remote) Peers(viewer string, details bool) []Peer { return rm.board.peers(viewer, details) }
 
+// sameMark: Striche werden nach dem Anlegen nie verändert, deshalb genügt derselbe Speicherplatz.
+func sameMark(a, b mark) bool {
+	return a.Tool == b.Tool && a.X == b.X && a.Y == b.Y && a.ToX == b.ToX && a.ToY == b.ToY && a.owner == b.owner &&
+		a.ink == b.ink && len(a.Pts) == len(b.Pts) && (len(a.Pts) == 0 || &a.Pts[0] == &b.Pts[0])
+}
+
 func (b *board) snapshot(viewer string, now time.Time) ([]mark, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

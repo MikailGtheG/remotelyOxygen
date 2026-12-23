@@ -5,11 +5,10 @@ package remote
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"hash/crc32"
-	"image/jpeg"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +30,8 @@ type Remote struct {
 	changed map[string]bool // temporär umgestellte Anzeigegeräte
 
 	virt virtualState // virtueller Monitor
+	act  activity     // letzte Eingaben, siehe pointer.go
+	mons monitorCache
 
 	phase atomic.Value // string, siehe SetPhase
 }
@@ -66,7 +67,7 @@ var crcTable = crc32.MakeTable(crc32.Castagnoli)
 // alle 2 s wiederholt.
 func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, v Viewer) {
 	q := r.URL.Query()
-	fps := intParam(q.Get("fps"), 15, 1, 30)
+	fps := intParam(q.Get("fps"), 15, 1, 60)
 	quality := intParam(q.Get("q"), 70, 20, 95)
 	pct := intParam(q.Get("scale"), 100, 25, 100)
 	mon := intParam(q.Get("mon"), -1, -1, 63)
@@ -88,66 +89,83 @@ func (rm *Remote) Stream(w http.ResponseWriter, r *http.Request, viewer string, 
 	const boundary = "oxyframe"
 	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte("--" + boundary + "\r\n"))
+	// Chromium zeigt ein Teilbild erst an, wenn die Kopfzeilen des nächsten Teils da sind. Sie gehen deshalb
+	// sofort mit dem Bild hinaus; sonst erschiene jede Änderung erst mit dem nächsten Bild.
+	const part = "--" + boundary + "\r\nContent-Type: image/jpeg\r\n\r\n"
+	const next = "\r\n" + part
+	_, _ = w.Write([]byte(part))
 	fl.Flush()
 	defer rm.board.join(viewer, v, false)()
 
+	// cursor=0: Der Browser zeigt den Mauszeiger selbst (siehe pointer.go), Bewegungen kosten dann kein Bild
+	pointer, _ := rm.d.(desktop.Pointer)
+	if q.Get("cursor") == "0" {
+		pointer = nil
+	}
 	interval := time.Second / time.Duration(fps)
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	var lastVersion uint64
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var lastMarks []mark
+	var lastCursor desktop.Cursor
+	var lastView view
 	var lastSum uint32
-	var lastSent time.Time
+	var started, lastSent time.Time
 	var buf bytes.Buffer
-	// Chromium zeigt ein Teilbild erst an, wenn der nächste Teil beginnt. Deshalb wird jedes neue Bild
-	// beim nächsten Takt einmal wiederholt – sonst erschiene eine Änderung erst mit dem nächsten Bild.
-	repeat := false
 	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-tick.C:
+		gap, wake := rm.act.next(interval)
+		if d := gap - time.Since(started); d > 0 {
+			timer.Reset(d)
+			select {
+			case <-r.Context().Done():
+				return
+			case <-wake: // Eingabe: Abstand neu bestimmen, meist sofort aufnehmen
+				continue
+			case <-timer.C:
+			}
 		}
-		img, _, err := rm.cap.Get(interval / 2)
+		if r.Context().Err() != nil {
+			return
+		}
+		started = time.Now()
+		img, _, err := rm.cap.Get(gap / 2)
 		if err != nil || img == nil {
 			if !rm.Available() {
 				return
 			}
 			continue
 		}
+		var cursor desktop.Cursor
+		if pointer != nil {
+			cursor, _ = pointer.Cursor()
+		}
 		sum := crc32.Checksum(img.Pix, crcTable)
-		marks, version := rm.board.snapshot(viewer, time.Now())
-		changed := sum != lastSum || version != lastVersion
-		lastVersion = version
-		if !changed && !repeat && time.Since(lastSent) < 2*time.Second {
-			continue
-		}
-		repeat = changed
-		buf.Reset()
+		marks, _ := rm.board.snapshot(viewer, time.Now())
 		vw := rm.viewOf(mon) // jedes Mal neu: Monitore können wegfallen oder hinzukommen
-		img = vw.crop(img)
-		marks = vw.marks(marks)
-		if width > 0 {
-			img = desktop.Resize(img, width, height)
-		} else {
-			img = desktop.Scale(img, pct)
-		}
-		if err := jpeg.Encode(&buf, overlay(img, marks), &jpeg.Options{Quality: quality}); err != nil {
+		changed := buf.Len() == 0 || sum != lastSum || cursor != lastCursor || vw != lastView || !slices.EqualFunc(marks, lastMarks, sameMark)
+		if !changed && time.Since(lastSent) < 2*time.Second {
 			continue
+		}
+		if changed {
+			lastMarks, lastCursor, lastView, lastSum = marks, cursor, vw, sum
+			img = vw.crop(withPointer(img, cursor))
+			if width > 0 {
+				img = desktop.Resize(img, width, height)
+			} else {
+				img = desktop.Scale(img, pct)
+			}
+			buf.Reset()
+			if err := encodeJPEG(&buf, overlay(img, vw.marks(marks)), quality); err != nil {
+				buf.Reset()
+				continue
+			}
+			buf.WriteString(next)
 		}
 		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		// Boundary direkt nach dem Bild senden, damit Chromium das Bild sofort anzeigt.
-		if _, err := fmt.Fprintf(w, "Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", buf.Len()); err != nil {
-			return
-		}
 		if _, err := w.Write(buf.Bytes()); err != nil {
 			return
 		}
-		if _, err := w.Write([]byte("\r\n--" + boundary + "\r\n")); err != nil {
-			return
-		}
 		fl.Flush()
-		lastSum, lastSent = sum, time.Now()
+		lastSent = time.Now()
 	}
 }
 
@@ -188,6 +206,8 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 		go rm.watchPrompt(ws, v.Account, done)
 	}
 	go rm.watchPeers(ws, viewer, details, done)
+	var own atomic.Pointer[ownMove]
+	go rm.watchPointer(ws, &own, done)
 
 	mon := -1 // betrachteter Monitor (Nachricht "mon"), Eingaben werden darauf umgerechnet
 	heldBtn := map[int]bool{}
@@ -208,14 +228,28 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 	}
 	defer release() // Verbindung weg → nichts bleibt gedrückt hängen
 
+	msgs := readInput(ws, done)
+	var held *inputMsg // beim Zusammenfassen schon gelesene nächste Nachricht
 	for {
-		_, raw, err := ws.ReadMessage()
-		if err != nil {
+		var m inputMsg
+		if held != nil {
+			m, held = *held, nil
+		} else if next, ok := <-msgs; ok {
+			m = next
+		} else {
 			return
 		}
-		var m inputMsg
-		if json.Unmarshal(raw, &m) != nil {
-			continue
+		// Staut sich etwas, zählt nur die neueste Position. Beim Ziehen bleibt jeder Punkt erhalten (Zeichnen).
+		for m.T == "m" && held == nil && len(heldBtn) == 0 && len(msgs) > 0 {
+			next, ok := <-msgs
+			if !ok {
+				break
+			}
+			if next.T == "m" {
+				m = next
+			} else {
+				held = &next
+			}
 		}
 		if m.T == "mons" { // Monitorliste abfragen – auch nur zum Zusehen
 			b, _ := json.Marshal(map[string]any{"t": "mons", "list": rm.monitorInfo()})
@@ -247,7 +281,9 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 		switch m.T {
 		case "m":
 			vw := rm.viewOf(mon)
-			rm.move(m, vw)
+			if x, y, ok := rm.move(m, vw); ok {
+				own.Store(&ownMove{x, y, time.Now()})
+			}
 			if m.Iw > 0 && m.Ih > 0 && m.Iw <= 1<<20 && m.Ih <= 1<<20 {
 				x := min(max(0, m.X), m.Iw-1) * 10000 / max(1, m.Iw-1)
 				y := min(max(0, m.Y), m.Ih-1) * 10000 / max(1, m.Ih-1)
@@ -300,7 +336,33 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 			}
 		}
 		rm.inMu.Unlock()
+		rm.act.note(m.T != "m" || len(heldBtn) > 0)
 	}
+}
+
+// readInput liest Nachrichten in einem eigenen Ablauf, damit sich gestaute Mausbewegungen zusammenfassen lassen.
+// Endet mit der Verbindung oder mit done.
+func readInput(ws *wsock.Conn, done <-chan struct{}) <-chan inputMsg {
+	msgs := make(chan inputMsg, 256)
+	go func() {
+		defer close(msgs)
+		for {
+			_, raw, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			var m inputMsg
+			if json.Unmarshal(raw, &m) != nil {
+				continue
+			}
+			select {
+			case msgs <- m:
+			case <-done:
+				return
+			}
+		}
+	}()
+	return msgs
 }
 
 // watchPeers schickt die Teilnehmerliste mit Farben, sobald sich etwas ändert.
@@ -385,11 +447,12 @@ func (rm *Remote) watchSecure(ws *wsock.Conn, admin bool, done <-chan struct{}) 
 	}
 }
 
-// move bildet Viewer-Koordinaten (gemessen im Bild der Größe iw×ih) auf den Desktop ab.
-func (rm *Remote) move(m inputMsg, v view) {
+// move bildet Viewer-Koordinaten (gemessen im Bild der Größe iw×ih) auf den Desktop ab und liefert die
+// gesetzte Position im virtuellen Desktop.
+func (rm *Remote) move(m inputMsg, v view) (px, py int, ok bool) {
 	vw, vh, pw, ph := rm.d.Screens()
 	if vw <= 0 || vh <= 0 {
-		return
+		return 0, 0, false
 	}
 	if !v.whole() { // einzelner Monitor: Bildkoordinaten auf dessen Fläche im virtuellen Desktop
 		iw, ih := max(1, m.Iw), max(1, m.Ih)
@@ -397,8 +460,9 @@ func (rm *Remote) move(m inputMsg, v view) {
 			iw, ih = v.r.Dx(), v.r.Dy()
 		}
 		x, y := max(0, min(m.X, iw-1)), max(0, min(m.Y, ih-1))
-		rm.d.MouseMove(v.r.Min.X+x*v.r.Dx()/iw, v.r.Min.Y+y*v.r.Dy()/ih)
-		return
+		px, py = v.r.Min.X+x*v.r.Dx()/iw, v.r.Min.Y+y*v.r.Dy()/ih
+		rm.d.MouseMove(px, py)
+		return px, py, true
 	}
 	iw, ih := m.Iw, m.Ih
 	if iw <= 0 || ih <= 0 {
@@ -407,10 +471,18 @@ func (rm *Remote) move(m inputMsg, v view) {
 	x, y := max(0, min(m.X, iw-1)), max(0, min(m.Y, ih-1))
 	switch {
 	case iw == vw && ih == vh:
-		rm.d.MouseMove(x, y)
+		px, py = x, y
 	case iw == pw && ih == ph:
 		rm.d.MouseMovePrimary(x, y)
+		for _, m := range rm.monitorsCached() {
+			if m.Primary {
+				return m.X + x, m.Y + y, true
+			}
+		}
+		return x, y, true
 	default:
-		rm.d.MouseMove(x*vw/iw, y*vh/ih)
+		px, py = x*vw/iw, y*vh/ih
 	}
+	rm.d.MouseMove(px, py)
+	return px, py, true
 }

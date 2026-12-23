@@ -101,6 +101,52 @@ func (rm *Remote) SetDisplayMode(device string, w, h int) error {
 	return errors.New("Auflösung wird vom Bildschirm nicht angeboten")
 }
 
+// FitDisplayMode wählt unter den angebotenen Auflösungen die passendste für ein Fenster von w×h Bildpunkten und
+// stellt sie ein (wie die Fensteranpassung von VMware oder Remotedesktop). changed: es wurde umgeschaltet.
+func (rm *Remote) FitDisplayMode(device string, w, h int) (m Mode, changed bool, err error) {
+	if w < 64 || h < 64 || w > 16384 || h > 16384 {
+		return Mode{}, false, errors.New("Ungültige Fenstergröße")
+	}
+	cur, all, _, err := rm.DisplayModes(device)
+	if err != nil {
+		return Mode{}, false, err
+	}
+	m, ok := bestMode(all, w, h)
+	if !ok {
+		return Mode{}, false, ErrNoModes
+	}
+	if m.W == cur.W && m.H == cur.H {
+		return cur, false, nil
+	}
+	return m, true, rm.SetDisplayMode(device, m.W, m.H)
+}
+
+// fitSlack: Bis zu diesem Rest zeigt der Browser das Bild 1:1 mit schmalem Rand statt es unscharf zu vergrößern
+// (gleicher Wert in web/js/remote.js).
+const fitSlack = 1.15
+
+// bestMode: möglichst viel Fläche des Fensters füllen, Verkleinern und Vergrößern kosten Punkte.
+func bestMode(all []Mode, w, h int) (best Mode, ok bool) {
+	top := 0.0
+	for _, m := range all {
+		s := min(float64(w)/float64(m.W), float64(h)/float64(m.H))
+		loss := 0.0
+		switch {
+		case s < 1:
+			loss = 0.6 * (1/s - 1)
+		case s < fitSlack:
+			s = 1
+		default:
+			loss = s - 1
+		}
+		score := float64(m.W)*s*float64(m.H)*s/(float64(w)*float64(h)) - loss
+		if !ok || score > top {
+			best, top, ok = m, score, true
+		}
+	}
+	return best, ok
+}
+
 // RestoreMode stellt die in Windows eingestellte Auflösung wieder her.
 func (rm *Remote) RestoreMode() error {
 	return rm.RestoreDisplay("")

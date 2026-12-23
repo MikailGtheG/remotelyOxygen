@@ -59,7 +59,7 @@ func Monitors(d Desktop) []Monitor {
 }
 
 type Desktop interface {
-	// Capture liefert ein Bild des gesamten Bildschirms inklusive Mauszeiger.
+	// Capture liefert ein Bild des gesamten Bildschirms, ohne Mauszeiger, wenn der Desktop Pointer umsetzt.
 	Capture() (*image.RGBA, error)
 	MouseMove(x, y int)
 	// MouseMovePrimary: Koordinaten relativ zum Hauptbildschirm (so wie RA ihn zeigt, falls nur dieser).
@@ -148,32 +148,28 @@ func Resize(src *image.RGBA, w, h int) *image.RGBA {
 		w, h = 1, 1
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		sy0 := y * sb.Dy() / h
-		sy1 := (y + 1) * sb.Dy() / h
-		if sy1 <= sy0 {
-			sy1 = sy0 + 1
-		}
-		for x := 0; x < w; x++ {
-			sx0 := x * sb.Dx() / w
-			sx1 := (x + 1) * sb.Dx() / w
-			if sx1 <= sx0 {
-				sx1 = sx0 + 1
-			}
-			var r, g, b, n uint32
-			// höchstens 2x2 Stichproben – reicht für lesbare Verkleinerung und bleibt schnell
-			for _, sy := range [2]int{sy0, (sy0 + sy1 - 1) / 2} {
-				for _, sx := range [2]int{sx0, (sx0 + sx1 - 1) / 2} {
-					i := src.PixOffset(sx+sb.Min.X, sy+sb.Min.Y)
-					r += uint32(src.Pix[i])
-					g += uint32(src.Pix[i+1])
-					b += uint32(src.Pix[i+2])
-					n++
-				}
-			}
-			j := dst.PixOffset(x, y)
-			dst.Pix[j], dst.Pix[j+1], dst.Pix[j+2], dst.Pix[j+3] = uint8(r/n), uint8(g/n), uint8(b/n), 255
-		}
+	cols := make([][2]int, w) // Byte-Abstände der beiden Stichproben je Spalte
+	for x := range cols {
+		sx0 := x * sb.Dx() / w
+		sx1 := max((x+1)*sb.Dx()/w, sx0+1)
+		cols[x] = [2]int{sx0 * 4, (sx0 + sx1 - 1) / 2 * 4}
 	}
+	Rows(h, func(from, to int) {
+		for y := from; y < to; y++ {
+			sy0 := y * sb.Dy() / h
+			sy1 := max((y+1)*sb.Dy()/h, sy0+1)
+			// höchstens 2x2 Stichproben – reicht für lesbare Verkleinerung und bleibt schnell
+			a := src.Pix[src.PixOffset(sb.Min.X, sb.Min.Y+sy0):]
+			b := src.Pix[src.PixOffset(sb.Min.X, sb.Min.Y+(sy0+sy1-1)/2):]
+			out := dst.Pix[y*dst.Stride : y*dst.Stride+w*4]
+			for x, c := range cols {
+				p, q, r, s, d := a[c[0]:c[0]+3], a[c[1]:c[1]+3], b[c[0]:c[0]+3], b[c[1]:c[1]+3], out[x*4:x*4+4]
+				d[0] = uint8((uint32(p[0]) + uint32(q[0]) + uint32(r[0]) + uint32(s[0])) / 4)
+				d[1] = uint8((uint32(p[1]) + uint32(q[1]) + uint32(r[1]) + uint32(s[1])) / 4)
+				d[2] = uint8((uint32(p[2]) + uint32(q[2]) + uint32(r[2]) + uint32(s[2])) / 4)
+				d[3] = 255
+			}
+		}
+	})
 	return dst
 }

@@ -11,9 +11,10 @@ const SCALE = {
   fit: ['fit', 'Einpassen', 'Ganzer Bildschirm sichtbar, Seitenverhältnis bleibt'],
   stretch: ['stretch', 'Strecken', 'Füllt den ganzen Bereich, auch bei anderem Seitenverhältnis'],
   native: ['native', 'Originalgröße (1:1)', 'Ein Bildpunkt pro Bildpunkt, mit Bildlaufleisten'],
+  auto: ['resolution', 'Auflösung anpassen', 'Der Rechner wechselt auf die Auflösung, die am besten in dieses Fenster passt. Nach der Fernsteuerung gilt wieder die Windows-Einstellung.'],
 };
 const STORE = 'oxygen.remote';
-const DEFAULTS = { fps: 15, quality: 'hoch', scale: 'fit', fsScale: 'stretch', lens: 0, autoClose: true };
+const DEFAULTS = { fps: 30, quality: 'hoch', scale: 'fit', fsScale: 'stretch', lens: 0, autoClose: true };
 
 function loadCfg() {
   try {
@@ -28,6 +29,7 @@ function saveCfg(c) { try { localStorage.setItem(STORE, JSON.stringify(c)); } ca
 
 // Symbolleisten-Knopf mit Tooltip (wie die Icon-Leiste der RA-Fernsteuerung)
 const tbtn = (name, title, onclick, label) => h('button', { class: 'rbtn', title, 'aria-label': title, onclick }, icon(name), label || null);
+const FIT_SLACK = 1.15; // Auflösung anpassen: bis hierhin 1:1 mit schmalem Rand statt unscharf vergrößert (wie fitSlack im Agenten)
 const N = 10000; // gemeinsame Koordinaten für Markierungen
 
 export function remoteView(main, me, { monitor = false } = {}) {
@@ -48,7 +50,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const img = h('img', { class: 'screen', alt: 'Bildschirm von ' + host, tabindex: '0', draggable: 'false' });
   const ink = h('canvas', { class: 'ink' }); // sofortige Vorschau eigener Striche, bis der Agent sie im Bild zeigt
   const still = h('canvas', { class: 'still hidden', 'aria-hidden': 'true' }); // letztes Bild während einer Unterbrechung
-  const frame = h('div', { class: 'frame' }, img, still, ink);
+  const ghost = h('canvas', { class: 'ghost hidden', 'aria-hidden': 'true' }); // Zeiger des Rechners, wenn ihn jemand anders bewegt
+  const frame = h('div', { class: 'frame' }, img, still, ink, ghost);
   const stage = h('div', { class: 'stage' }, frame);
   const secureBar = h('div', { class: 'securebar hidden' }, icon('security'),
     h('span'));
@@ -62,6 +65,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const offer = h('form', { class: 'offer hidden', 'aria-label': 'Am Rechner anmelden' });
   stage.append(offer);
   let prompt = null;
+  let cursor = null; // Mauszeiger des Rechners (Nachricht "cur")
+  const shapes = new Map(); // Zeigerformen nach ID
   function hideOffer() {
     const had = offer.contains(document.activeElement);
     offer.classList.add('hidden');
@@ -120,8 +125,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
   // Skalierung: Einpassen, Strecken, 1:1 – getrennt für Fenster und Vollbild gespeichert
   const fullscreen = () => document.fullscreenElement === root;
   const scaleKey = () => (fullscreen() ? 'fsScale' : 'scale');
-  const scaleMenu = menuBtn(SCALE[cfg.scale][0], 'Skalierung', () => Object.entries(SCALE).map(([k, [ic, label, hint]]) =>
-    h('button', { class: 'mi radio' + (cfg[scaleKey()] === k ? ' sel' : ''), role: 'menuitemradio', 'aria-checked': String(cfg[scaleKey()] === k), title: hint,
+  const scaleMode = () => (cfg[scaleKey()] === 'auto' && !canModes ? 'fit' : cfg[scaleKey()]);
+  const scaleMenu = menuBtn(SCALE[cfg.scale][0], 'Skalierung', () => Object.entries(SCALE).filter(([k]) => k !== 'auto' || canModes).map(([k, [ic, label, hint]]) =>
+    h('button', { class: 'mi radio' + (scaleMode() === k ? ' sel' : ''), role: 'menuitemradio', 'aria-checked': String(scaleMode() === k), title: hint,
       onclick: () => { cfg[scaleKey()] = k; saveCfg(cfg); closeMenus(); layout(); } }, icon(ic), label)));
   const scaleBtn = scaleMenu.firstChild;
 
@@ -134,7 +140,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     const q = h('select', { onchange: () => { cfg.quality = q.value; saveCfg(cfg); startStream(); } },
       ...Object.keys(QUALITY).map((k) => h('option', { value: k, selected: k === cfg.quality }, k[0].toUpperCase() + k.slice(1))));
     const f = h('select', { onchange: () => { cfg.fps = Number(f.value); saveCfg(cfg); startStream(); } },
-      ...[5, 10, 15, 30].map((n) => h('option', { value: n, selected: n === cfg.fps }, n + ' Bilder/s')));
+      ...[5, 10, 15, 30, 60].map((n) => h('option', { value: n, selected: n === cfg.fps }, n + ' Bilder/s')));
     const t = h('input', { placeholder: 'Text eingeben…', disabled: !admin });
     const send = () => { if (t.value) { ws && wsSend({ t: 'txt', s: t.value }); t.value = ''; closeMenus(); img.focus(); } };
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
@@ -168,6 +174,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
       const v = sel.value;
       const json = v === 'restore' ? { restore: true } : { w: Number(v.split('x')[0]), h: Number(v.split('x')[1]) };
       sel.disabled = true;
+      if (scaleMode() === 'auto') { cfg[scaleKey()] = 'fit'; saveCfg(cfg); fitted.clear(); } // von Hand gewählt: nicht wieder anpassen
       try {
         await api('/api/remote/mode', { method: 'POST', json: { ...json, device } });
         const m = await api('/api/me');
@@ -228,6 +235,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     laserBtn.setAttribute('aria-pressed', String(tool === 'laser'));
     drawExtras.classList.toggle('hidden', tool !== 'pen');
     stage.classList.toggle('drawing', !!tool);
+    showCursor();
     if (tool) wsSend({ t: 'rel' }); // nichts bleibt gedrückt, solange gezeichnet wird
     img.focus();
   }
@@ -433,10 +441,49 @@ export function remoteView(main, me, { monitor = false } = {}) {
   }
   document.addEventListener('fullscreenchange', onFullscreen);
 
-  // ---------------- Bildgröße: Einpassen, Strecken, 1:1
+  // ---------------- Auflösung anpassen (wie VMware und Remotedesktop): Der Rechner folgt der Fenstergröße
+  const fitted = new Set(); // Anzeigen, die diese Ansicht umgestellt hat
+  let fitKey = '', fitTimer = 0, fitBusy = false, fitError = '';
+  function fitTarget() {
+    const m = monitors[mon] || monitors.find((x) => x.primary);
+    const dpr = window.devicePixelRatio || 1;
+    return { device: m?.device || '', w: Math.round(stage.clientWidth * dpr), h: Math.round(stage.clientHeight * dpr) };
+  }
+  function autoFit() {
+    if (scaleMode() !== 'auto') {
+      clearTimeout(fitTimer);
+      fitKey = '';
+      for (const device of fitted) api('/api/remote/mode', { method: 'POST', json: { restore: true, device } }).catch(handleError);
+      fitted.clear();
+      return;
+    }
+    if (!wsOk || !monitors.length) return;
+    if (mon < 0 && monitors.length > 1) { selectMonitor(monitors.findIndex((m) => m.primary)); return; } // ein Fenster, ein Monitor
+    if (fitBusy || JSON.stringify(fitTarget()) === fitKey) return;
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(runFit, fitKey ? 350 : 0); // beim Ziehen am Fenster erst das Ende abwarten
+  }
+  async function runFit() {
+    const t = fitTarget();
+    if (!alive || !wsOk || fitBusy || scaleMode() !== 'auto' || t.w < 64 || t.h < 64) return;
+    fitBusy = true;
+    fitKey = JSON.stringify(t);
+    try {
+      const r = await api('/api/remote/mode', { method: 'POST', json: { fit: true, ...t } });
+      if (r.changed) fitted.add(t.device);
+      fitError = '';
+    } catch (e) {
+      if (fitError !== e.message) handleError(e); // dieselbe Meldung nicht bei jeder Größenänderung
+      fitError = e.message;
+    } finally { fitBusy = false; }
+    if (alive) autoFit(); // Fenster inzwischen anders oder Modus gewechselt
+  }
+
+  // ---------------- Bildgröße: Einpassen, Strecken, 1:1, Auflösung anpassen
   let natW = 0, natH = 0, lastReq = '';
   function layout() {
-    const mode = cfg[scaleKey()];
+    const mode = scaleMode();
+    autoFit();
     scaleBtn.replaceChildren(icon(SCALE[mode][0]));
     scaleBtn.title = 'Skalierung: ' + SCALE[mode][1];
     stage.classList.toggle('native', mode === 'native');
@@ -445,10 +492,16 @@ export function remoteView(main, me, { monitor = false } = {}) {
     if (!sw || !sh || !nw || !nh) return;
     let w = nw, hh = nh;
     if (mode === 'fit') { const s = Math.min(sw / nw, sh / nh); w = nw * s; hh = nh * s; }
-    else if (mode === 'stretch') { w = sw; hh = sh; }
+    else if (mode === 'auto') {
+      const dpr = window.devicePixelRatio || 1;
+      let s = Math.min(sw / nw, sh / nh);
+      if (s * dpr > 1 && s * dpr < FIT_SLACK) s = 1 / dpr;
+      w = nw * s; hh = nh * s;
+    } else if (mode === 'stretch') { w = sw; hh = sh; }
     frame.style.width = Math.round(w) + 'px';
     frame.style.height = Math.round(hh) + 'px';
     sizeInk();
+    placeGhost();
     // Nur so viele Bildpunkte übertragen, wie angezeigt werden (spart Bandbreite, bleibt scharf)
     const want = streamSize(w, hh, nw, nh);
     if (want !== lastReq && !layout.pending) {
@@ -516,6 +569,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
   }
   function lost() {
     wsOk = false;
+    cursor = null; showCursor();
     if (!lostAt) lostAt = Date.now();
     state.offline = true;
     if (prompt) showOffer(null);
@@ -562,6 +616,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     dot.className = 'dot ' + (live && (wsOk || !admin) ? 'ok' : 'warn');
     dot.title = noDisplay ? 'Keine aktive Anzeige' : live ? (admin ? (wsOk ? 'Verbunden' : 'Eingabe getrennt – verbinde neu') : 'Verbunden (nur ansehen)') : 'Warte auf Bild';
     showBars();
+    showCursor();
     nodisp.classList.toggle('hidden', !noDisplay);
     frame.classList.toggle('hidden', noDisplay);
     if (img.naturalWidth !== natW || img.naturalHeight !== natH) { natW = img.naturalWidth; natH = img.naturalHeight; layout(); }
@@ -572,7 +627,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     const nw = area().w || img.naturalWidth, nh = area().h || img.naturalHeight;
     lastReq = nw && frame.clientWidth ? streamSize(frame.clientWidth, frame.clientHeight, nw, nh) : 'full';
     const size = lastReq === 'full' ? '&scale=100' : '&width=' + lastReq.split('x')[0] + '&height=' + lastReq.split('x')[1];
-    img.src = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + (mon >= 0 ? '&mon=' + mon : '') + '&r=' + Math.random();
+    img.src = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + (mon >= 0 ? '&mon=' + mon : '') + (me.features.cursor ? '&cursor=0' : '') + '&r=' + Math.random();
   }
   img.addEventListener('load', () => { done(2); if (!lostAt) { still.classList.add('hidden'); if (waiting) wait(''); } if (noDisplay) { noDisplay = false; setStatus(); } });
   // Stream weg: Anzeige fehlt (503) oder Netz unterbrochen – nachfragen und in Ruhe neu verbinden
@@ -597,11 +652,12 @@ export function remoteView(main, me, { monitor = false } = {}) {
   }
   function connectWs() {
     ws = new WebSocket(wsUrl('/api/remote/input' + (admin ? '' : '?view=1')));
-    ws.onopen = () => { wsOk = true; back(); done(1); if (mon >= 0) wsSend({ t: 'mon', i: mon }); };
+    ws.onopen = () => { wsOk = true; fitKey = ''; back(); done(1); if (mon >= 0) wsSend({ t: 'mon', i: mon }); };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
       if (m.t === 'hi' && m.screens) { screens = m.screens; setMonitors(m.monitors || []); layout(); }
       if (m.t === 'mons' && Array.isArray(m.list)) setMonitors(m.list);
+      if (m.t === 'cur') setCursor(m);
       if (m.t === 'peers' && Array.isArray(m.list)) showPeers(m.list);
       if (m.t === 'screens' && m.screens) { screens = m.screens; setMonitors(m.monitors || []); layout(); }
       if (m.t === 'secure') {
@@ -638,6 +694,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
     lensLvl.classList.toggle('hidden', !n);
     if (n) lensLvl.value = String(n);
     stage.classList.toggle('lens-on', !!n);
+    showCursor();
     if (!n) lens.classList.add('hidden');
   }
   function drawLens() {
@@ -707,6 +764,47 @@ export function remoteView(main, me, { monitor = false } = {}) {
     ictx.stroke();
   }
 
+  // ---------------- Mauszeiger ohne Verzögerung (wie RDP): Der Browser zeigt ihn selbst in der Form des Rechners.
+  // Bewegt ihn dort jemand anders, erscheint er zusätzlich an der echten Stelle.
+  function setCursor(m) {
+    if (m.png) {
+      const shape = { id: m.id, hx: m.hx || 0, hy: m.hy || 0, img: new Image(), ready: false };
+      shape.img.src = 'data:image/png;base64,' + m.png;
+      shape.img.decode().then(() => { shape.ready = true; showCursor(); }).catch(() => {}); // bis dahin gilt die alte Form
+      shapes.set(m.id, shape);
+      if (shapes.size > 64) shapes.delete(shapes.keys().next().value);
+    }
+    cursor = m;
+    showCursor();
+  }
+  function showCursor() {
+    let css = '';
+    const shape = cursor && shapes.get(cursor.id);
+    if (cursor && active() && !tool && !cfg.lens) {
+      if (cursor.hide) css = 'none';
+      else if (shape && !shape.ready) css = img.style.cursor;
+      else if (shape && shape.img.width <= 128 && shape.img.height <= 128) css = `url("${shape.img.src}") ${shape.hx} ${shape.hy}, default`;
+    }
+    if (img.style.cursor !== css) img.style.cursor = css;
+    placeGhost();
+  }
+  function placeGhost() {
+    const a = area(), shape = cursor && cursor.at && shapes.get(cursor.id);
+    const x = cursor ? (cursor.x || 0) - (a.x || 0) : 0, y = cursor ? (cursor.y || 0) - (a.y || 0) : 0;
+    const show = !!shape && shape.ready && !waiting && x >= 0 && y >= 0 && x < a.w && y < a.h;
+    ghost.classList.toggle('hidden', !show);
+    if (!show) return;
+    const sx = frame.clientWidth / a.w, sy = frame.clientHeight / a.h;
+    if (ghost.dataset.id !== shape.id) {
+      ghost.dataset.id = shape.id;
+      ghost.width = shape.img.width; ghost.height = shape.img.height;
+      ghost.getContext('2d').drawImage(shape.img, 0, 0);
+    }
+    ghost.style.width = shape.img.width * sx + 'px';
+    ghost.style.height = shape.img.height * sy + 'px';
+    ghost.style.transform = `translate(${(x - shape.hx) * sx}px, ${(y - shape.hy) * sy}px)`;
+  }
+
   // ---------------- Eingabe (Fernsteuerung) oder Zeichnen
   const active = () => admin && wsOk && !secure;
   function pos(e) {
@@ -717,8 +815,30 @@ export function remoteView(main, me, { monitor = false } = {}) {
     const y = Math.floor((e.clientY - r.top) * a.h / r.height);
     return { t: 'm', x: Math.max(0, Math.min(a.w - 1, x)), y: Math.max(0, Math.min(a.h - 1, y)), iw: a.w, ih: a.h };
   }
-  let pending = null, raf = 0;
-  const flush = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; } if (pending) { wsSend(pending); pending = null; } };
+  // Bewegungen gehen sofort hinaus, höchstens alle 4 ms. Staut sich die Leitung, zählt nur die neueste Position.
+  let pending = null, moveTimer = 0, lastMove = 0, lastX = -1, lastY = -1;
+  const flush = () => {
+    clearTimeout(moveTimer); moveTimer = 0;
+    if (!pending) return;
+    lastMove = performance.now(); lastX = pending.x; lastY = pending.y;
+    wsSend(pending); pending = null;
+  };
+  function pump() {
+    moveTimer = 0;
+    if (!pending) return;
+    const rest = 4 - (performance.now() - lastMove);
+    if (rest <= 0 && ws && ws.bufferedAmount < 1024) flush();
+    else moveTimer = setTimeout(pump, Math.max(1, rest));
+  }
+  function move(e) {
+    if (tool || !active()) return;
+    const p = pos(e);
+    if (!p || (!pending && p.x === lastX && p.y === lastY)) return; // pointerrawupdate und pointermove melden dieselbe Stelle
+    pending = p;
+    if (!moveTimer) pump();
+  }
+  // pointerrawupdate (Chromium) kommt sofort, pointermove erst mit dem nächsten Bildaufbau des Browsers
+  if ('onpointerrawupdate' in window) frame.addEventListener('pointerrawupdate', move);
   frame.addEventListener('pointermove', (e) => {
     if (!admin || !wsOk) return;
     if (tool === 'laser') {
@@ -735,9 +855,7 @@ export function remoteView(main, me, { monitor = false } = {}) {
       if (stroke.length >= 120) sendStroke(false);
       return;
     }
-    if (!active()) return;
-    pending = pos(e);
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; flush(); });
+    move(e);
   });
   frame.addEventListener('pointerdown', (e) => {
     closeMenus();
@@ -824,6 +942,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
     state.offline = false;
     clearTimeout(hideTimer);
     clearTimeout(layout.pending);
+    clearTimeout(fitTimer);
+    clearTimeout(moveTimer);
     cancelAnimationFrame(lensRaf);
     lens.remove();
     document.removeEventListener('click', closeMenus);

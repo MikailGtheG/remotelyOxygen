@@ -372,7 +372,7 @@ def main():
             page.goto(URL + "/#/dialog")
             page.wait_for_selector(".cl-new")
             check(page.locator("#nav .nbadge").count() == 0, "Zähler verschwindet beim Lesen")
-            # ---------------- Fernsteuerung (Test-Desktop zeichnet den Mauszeiger ins Bild)
+            # ---------------- Fernsteuerung (der Mauszeiger kommt getrennt vom Bild)
             page.goto(URL + "/#/remote")
             wait_js("document.querySelector('img.screen') && document.querySelector('img.screen').naturalWidth > 0")
             wait_js("!document.querySelector('.connect')")
@@ -380,12 +380,31 @@ def main():
             wait_js("document.querySelector('.rbar .dot').classList.contains('ok')")
             box = page.locator("img.screen").bounding_box()
             page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
-            time.sleep(0.8)
-            # Bild in eine Canvas zeichnen und prüfen, ob dort jetzt der (weiß/schwarze) Zeiger ist
-            px = page.evaluate("""() => { const i = document.querySelector('img.screen'); const c = document.createElement('canvas');
-                c.width = i.naturalWidth; c.height = i.naturalHeight; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
-                const d = g.getImageData(c.width/2 + 1, c.height/2 + 8, 1, 1).data; return [d[0], d[1], d[2]]; }""")
-            check(px[0] > 200 and px[1] > 200 and px[2] > 200, f"Mausbewegung kommt an (Zeiger im Bild, Pixel {px})")
+            # Eigener Zeiger: Form des Rechners, vom Browser selbst gezeigt und damit ohne Verzögerung
+            wait_js("getComputedStyle(document.querySelector('img.screen')).cursor.startsWith('url(')")
+            check(True, "Browser zeigt den Mauszeiger des Rechners selbst")
+            time.sleep(0.4)
+            check(page.locator("canvas.ghost").is_hidden(), "kein doppelter Zeiger bei eigener Bewegung")
+            # Zweiter Betrachter: sieht die Bewegung als Zeiger an der echten Stelle
+            p3 = ctx.new_page()
+            p3.goto(URL + "/#/monitor")
+            p3.wait_for_selector("canvas.ghost:not(.hidden)")
+            off = p3.evaluate("""() => { const f = document.querySelector('.frame').getBoundingClientRect(), g = document.querySelector('canvas.ghost').getBoundingClientRect();
+                return [(g.left - f.left) / f.width, (g.top - f.top) / f.height]; }""")
+            check(abs(off[0] - 0.5) < 0.005 and abs(off[1] - 0.5) < 0.005, f"Mausbewegung kommt an (Zeiger beim Zuschauer {off})")
+            p3.close()
+            # Ein Klick ist sofort im Bild zu sehen, auch bei niedriger Bildrate
+            page.mouse.move(box["x"] + box["width"] * 0.4, box["y"] + box["height"] * 0.5)
+            page.evaluate("""() => { const i = document.querySelector('img.screen'), c = document.createElement('canvas'); c.width = c.height = 1;
+                const g = c.getContext('2d', { willReadFrequently: true }); window.__click = 0;
+                i.addEventListener('pointerdown', () => { const t = performance.now(); const f = () => { const k = i.naturalWidth / 1280;
+                  g.drawImage(i, 22 * k, 22 * k, 1, 1, 0, 0, 1, 1);
+                  if (g.getImageData(0, 0, 1, 1).data[0] > 200) window.__click = performance.now() - t; else if (performance.now() - t < 3000) setTimeout(f, 2); }; f(); }, { once: true }); }""")
+            page.mouse.down()
+            wait_js("window.__click > 0")
+            page.mouse.up()
+            ms = page.evaluate("() => window.__click")
+            check(ms < 250, f"Reaktion auf einen Klick im Bild nach {ms:.0f} ms")
             # AltGr (@ € \\ auf deutscher Tastatur): Browser melden ctrlKey/altKey dabei als false, die Tasten bleiben aber gehalten
             sent = []
             with page.expect_websocket(lambda w: "/api/remote/input" in w.url) as wsi:
@@ -425,6 +444,29 @@ def main():
             page.click("button[title^='Skalierung']"); page.click(".menu .mi:has-text('Einpassen')")
             g = page.evaluate(geo)
             check(abs(g[2] / g[3] - 1280 / 800) < 0.01 and (g[2] == g[0] or g[3] == g[1]), f"Einpassen mit Seitenverhältnis {g}")
+            # Auflösung anpassen (4. Option): Der Rechner folgt der Fenstergröße und kehrt danach zurück
+            def remote_size():
+                return page.evaluate("() => fetch('/api/me').then(r => r.json()).then(j => [j.features.screens.w, j.features.screens.h])")
+            def wait_size(want):
+                t = time.time()
+                while remote_size() != want and time.time() - t < 6:
+                    time.sleep(0.1)
+                return remote_size() == want
+            page.click("button[title^='Skalierung']")
+            labels = page.locator(".menu .mi").all_inner_texts()
+            check(len(labels) == 4 and labels[3] == "Auflösung anpassen", f"vier Skalierungen {labels}")
+            page.click(".menu .mi:has-text('Auflösung anpassen')")
+            page.set_viewport_size({"width": 860, "height": 720})
+            st = page.evaluate(geo)
+            check(wait_size([800, 600]), f"kleines Fenster {st[:2]}: Rechner auf {remote_size()}")
+            page.set_viewport_size({"width": 1960, "height": 1200})
+            check(wait_size([1600, 900]), f"großes Fenster {page.evaluate(geo)[:2]}: Rechner auf {remote_size()}")
+            wait_js("document.querySelector('img.screen').naturalWidth === 1600 && document.querySelector('.frame').clientWidth === 1600", 10)
+            check(True, "danach wird 1:1 angezeigt")
+            page.click("button[title^='Skalierung']"); page.click(".menu .mi:has-text('Einpassen')")
+            check(wait_size([1280, 800]), f"andere Skalierung stellt die Windows-Einstellung wieder her {remote_size()}")
+            page.set_viewport_size({"width": 1300, "height": 850})
+            time.sleep(1)
             # Whiteboard: Strich erscheint im übertragenen Bild (für alle Zuschauer)
             page.click("button[title^='Whiteboard']")
             box = page.locator(".frame").bounding_box()

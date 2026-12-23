@@ -191,6 +191,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 		feat["screens"] = s.remote.Info()
 		feat["displayAvailable"] = s.remote.Available()
 		feat["modes"] = s.remote.CanChangeMode()
+		feat["cursor"] = s.remote.HasPointer()
 	}
 	writeJSON(w, map[string]any{"name": sess.Name, "source": sess.Source, "role": sess.Role, "csrf": sess.CSRF, "chatPeer": chatPeer(sess),
 		"version": s.o.Version, "features": feat})
@@ -361,7 +362,8 @@ func (s *Server) handleModes(w http.ResponseWriter, r *http.Request, sess *auth.
 	writeJSON(w, map[string]any{"current": cur, "modes": all, "changed": changed})
 }
 
-// POST /api/remote/mode {"w":1280,"h":720} oder {"restore":true}. Gilt bis zum Ende der letzten
+// POST /api/remote/mode {"w":1280,"h":720}, {"fit":true,"w":…,"h":…} (beste angebotene Auflösung für ein Fenster dieser
+// Größe, Antwort {"w","h","changed"}) oder {"restore":true}. Gilt bis zum Ende der letzten
 // Fernsteuerung, danach stellt der Agent die Windows-Einstellung wieder her.
 func (s *Server) handleSetMode(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	if s.remote == nil {
@@ -370,12 +372,26 @@ func (s *Server) handleSetMode(w http.ResponseWriter, r *http.Request, sess *aut
 	}
 	var req struct {
 		W, H    int
+		Fit     bool
 		Restore bool
 		Device  string
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256))
 	if dec.Decode(&req) != nil {
 		http.Error(w, "Ungültige Anfrage", http.StatusBadRequest)
+		return
+	}
+	if req.Fit {
+		m, changed, err := s.remote.FitDisplayMode(req.Device, req.W, req.H)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if changed {
+			s.o.Audit.Write("remote.mode", sess.Name, clientIP(r), map[string]string{
+				"mode": strconv.Itoa(m.W) + "x" + strconv.Itoa(m.H), "device": req.Device, "fit": "true"})
+		}
+		writeJSON(w, map[string]any{"w": m.W, "h": m.H, "changed": changed})
 		return
 	}
 	var err error
