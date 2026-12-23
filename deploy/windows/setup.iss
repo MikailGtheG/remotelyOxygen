@@ -352,8 +352,10 @@ begin
   // Als SYSTEM startet der Dienst nur Programme unter „Program Files“
   if (PostError = '') and (Pos(Lowercase(ExpandConstant('{commonpf64}\')), Lowercase(ExpandConstant('{app}\'))) <> 1) then begin
     if Hint <> '' then Hint := Hint + ' ';
-    Hint := Hint + 'Am Anmeldebildschirm nicht erreichbar: Dafür muss das Programm unter ' + ExpandConstant('{commonpf64}') + ' liegen.';
+    Hint := Hint + 'Anmeldebildschirm, Sperrbildschirm und UAC-Abfragen sind nicht bedienbar: Dafür muss das Programm unter ' + ExpandConstant('{commonpf64}') + ' liegen.';
     Log(Hint);
+    if not WizardSilent then MsgBox('Anmeldebildschirm, Sperrbildschirm und UAC-Abfragen lassen sich mit diesem Ordner nicht fernsteuern.' + #13#10 +
+      'Dafür muss remotelyOxygen unter ' + ExpandConstant('{commonpf64}') + ' installiert sein.', mbInformation, MB_OK);
   end;
   if PostError <> '' then begin
     Log(PostError);

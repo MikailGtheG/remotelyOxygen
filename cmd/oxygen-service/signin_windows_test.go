@@ -369,6 +369,12 @@ func (c *web) input() *socket {
 	if !strings.Contains(line, "101") {
 		c.t.Fatalf("WebSocket: %s", line)
 	}
+	for h := line; strings.TrimSpace(h) != ""; { // restliche Kopfzeilen, sonst beginnen die Rahmen versetzt
+		var err error
+		if h, err = br.ReadString('\n'); err != nil {
+			c.t.Fatal(err)
+		}
+	}
 	s := &socket{c: conn}
 	go func() { // Meldungen des Agenten im Klartext (Fehler, sicherer Desktop)
 		for {
