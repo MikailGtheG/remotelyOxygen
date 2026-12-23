@@ -29,6 +29,7 @@ var (
 	name, _  = syscall.UTF16PtrFromString("remotelyOxygen")
 	stop     = make(chan struct{}, 1)
 	logon    = make(chan struct{}, 1)
+	wake     = make(chan struct{}, 1)
 	setState = manager.NewProc("SetServiceStatus")
 )
 
@@ -40,6 +41,10 @@ func control(code, event, data, ctx uintptr) uintptr {
 		default:
 		}
 	case 14: // SESSIONCHANGE
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 		if event == 5 { // WTS_SESSION_LOGON
 			select {
 			case logon <- struct{}{}:
@@ -105,15 +110,18 @@ func run(argc, argv uintptr) uintptr {
 	var gate signIn
 	gate.check() // vor den Aufgaben: am Anmeldebildschirm zählt jede Sekunde
 	tasks("/Run")
-	tick := time.NewTicker(2 * time.Second)
+	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
 		case <-tick.C:
 			gate.check()
+		case <-wake:
+			gate.wake()
+			gate.check()
 		case <-logon:
-			gate.release()
-			tasks("/Run")
+			gate.logon = time.Now()
+			go tasks("/Run") // dauert, währenddessen wechselt die Sitzung
 		case <-stop:
 			report(serviceStatus{state: 3, checkpoint: 1, hint: 25000})
 			gate.kill()

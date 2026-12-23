@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -56,13 +57,31 @@ func TestSignInScreen(t *testing.T) {
 	show(t, "Kennwortabfrage", c.frame())
 	c.confirm(pass)
 	start := time.Now()
-	n := dial(t, host)
-	for !(n.tryLogin(user, pass) && !n.signIn) {
+	// Dieselbe Browsersitzung läuft beim Agenten des Benutzers weiter, ohne neue Anmeldung
+	n, down := c, time.Time{}
+	var gap time.Duration
+	for {
+		code := n.refresh()
+		if code == 401 {
+			t.Fatal("Browsersitzung ging bei der Übergabe verloren")
+		}
+		if code != 200 && down.IsZero() {
+			down = time.Now()
+		}
+		if code == 200 && !down.IsZero() {
+			gap, down = max(gap, time.Since(down)), time.Time{}
+		}
+		if code == 200 && !n.signIn {
+			break
+		}
 		if time.Since(start) > 4*time.Minute {
 			t.Fatal("Agent des Benutzers hat nicht übernommen")
 		}
-		time.Sleep(3 * time.Second)
-		n = dial(t, host)
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("längste Lücke bei der Übergabe: %s", gap.Round(10*time.Millisecond))
+	if gap > 5*time.Second {
+		t.Errorf("Übergabe mit %s Unterbrechung", gap)
 	}
 	t.Logf("Agent des Benutzers hat nach %s übernommen", time.Since(start).Round(time.Second))
 	if s := n.status("/api/sys/procs"); s != 200 {
@@ -94,6 +113,27 @@ func TestSignInScreen(t *testing.T) {
 		t.Errorf("ohne Kennwortabfrage: %d statt 409", s)
 	}
 
+	// Remotedesktop zieht die Sitzung vom Gerät ab. tsdiscon hinterlässt genau diesen Zustand: Am Gerät steht die
+	// Windows-Anmeldung, der Agent läuft in einer Sitzung ohne Bildschirm weiter.
+	if out, err := exec.Command("tsdiscon", sessionOf(t, user), "/V").CombinedOutput(); err != nil {
+		t.Fatalf("tsdiscon: %v %s", err, out)
+	}
+	start = time.Now()
+	ws.until(t, "Anmeldung am Gerät", 20*time.Second, func(s status) bool { return s.Away && !s.On })
+	t.Logf("Anmeldung am Gerät nach %s bedienbar", time.Since(start).Round(100*time.Millisecond))
+	time.Sleep(2 * time.Second)
+	away := n.frame()
+	show(t, "Sitzung nicht am Gerät", away)
+	if colors(away) < 8 {
+		t.Fatal("Anmeldung am Gerät nicht im Bild")
+	}
+	ws.keys(t, "{CAD}")
+	ws.wait(t, "password", true, 20*time.Second)
+	n.confirm(pass)
+	ws.until(t, "Sitzung zurück am Gerät", 60*time.Second, func(s status) bool { return !s.Away && !s.On })
+	time.Sleep(3 * time.Second)
+	show(t, "Sitzung wieder am Gerät", n.frame())
+
 	// UAC: erhöhten Prozess über „Ausführen“ starten
 	if os.Getenv("OXY_TEST_UAC") != "1" {
 		t.Log("UAC auf dieser Maschine abgeschaltet")
@@ -109,6 +149,58 @@ func TestSignInScreen(t *testing.T) {
 	show(t, "UAC-Abfrage", n.frame())
 	n.confirm(pass)
 	ws.wait(t, "", false, 30*time.Second)
+}
+
+// sessionOf liefert die Nummer der Windows-Sitzung eines Kontos.
+func sessionOf(t *testing.T, user string) string {
+	t.Helper()
+	out, _ := exec.Command("query", "session", user).CombinedOutput()
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		for i, w := range f {
+			if strings.EqualFold(w, user) && i+1 < len(f) {
+				return f[i+1]
+			}
+		}
+	}
+	t.Fatalf("Sitzung von %s nicht gefunden: %s", user, out)
+	return ""
+}
+
+type status struct {
+	On, Away   bool
+	Why, Phase string
+}
+
+// until wartet auf einen gemeldeten Zustand des Bildschirms.
+func (s *socket) until(t *testing.T, what string, limit time.Duration, ok func(status) bool) {
+	t.Helper()
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		s.mu.Lock()
+		st := s.st
+		s.mu.Unlock()
+		if ok(st) {
+			return
+		}
+	}
+	t.Fatalf("%s: Zustand %+v", what, s.st)
+}
+
+// refresh liest /api/me mit der bestehenden Sitzung. 0 = nicht erreichbar.
+func (c *web) refresh() int {
+	resp, err := c.c.Get("https://" + c.host + "/api/me")
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	var me struct {
+		CSRF     string
+		Features struct{ SignIn bool }
+	}
+	if resp.StatusCode == 200 && json.NewDecoder(resp.Body).Decode(&me) == nil {
+		c.csrf, c.signIn = me.CSRF, me.Features.SignIn
+	}
+	return resp.StatusCode
 }
 
 func (c *web) post(path string, body any) int {
@@ -250,6 +342,7 @@ type socket struct {
 	c      *tls.Conn
 	mu     sync.Mutex
 	prompt desktop.CredentialPrompt
+	st     status
 }
 
 func (c *web) input() *socket {
@@ -292,8 +385,15 @@ func (c *web) input() *socket {
 			var m struct {
 				T      string
 				Prompt desktop.CredentialPrompt
+				status
 			}
-			if json.Unmarshal(b, &m) == nil && m.T == "cred" {
+			ok := json.Unmarshal(b, &m) == nil
+			if ok && m.T == "secure" {
+				s.mu.Lock()
+				s.st = m.status
+				s.mu.Unlock()
+			}
+			if ok && m.T == "cred" {
 				fmt.Printf("Agent: %s\n", b)
 				s.mu.Lock()
 				s.prompt = m.Prompt

@@ -21,7 +21,7 @@ import (
 // ------------------------------------------------------------------ Anmeldung
 
 func (s *Server) handleMethods(w http.ResponseWriter, r *http.Request) {
-	m := map[string]any{"password": s.o.Password != nil}
+	m := map[string]any{"password": s.o.Password != nil, "signin": s.o.SignIn}
 	if s.o.OIDC != nil {
 		m["oidc"] = map[string]string{"name": s.o.OIDC.DisplayName()}
 	}

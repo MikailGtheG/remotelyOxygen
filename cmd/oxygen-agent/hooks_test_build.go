@@ -19,7 +19,12 @@ import (
 )
 
 // OXY_TEST_USERS="admin:passwort:S-1-5-32-544;gast:passwort:S-1-5-21-9"
+var testSwitches func(desktop.Desktop) // siehe handover_fake.go
+
 func testHooks(o *web.Options) {
+	if testSwitches != nil {
+		testSwitches(o.Desktop)
+	}
 	o.SignIn = o.SignIn || os.Getenv("OXY_TEST_SIGNIN") == "1" // Oberfläche des Anmeldebildschirms prüfen
 	if k := os.Getenv("OXY_TEST_PROMPT"); k != "" {
 		if d, ok := o.Desktop.(interface {

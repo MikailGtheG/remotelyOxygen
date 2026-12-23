@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -17,6 +18,7 @@ type recDesktop struct {
 	name   string
 	ev     []string
 	secure bool
+	w, h   int
 	prompt CredentialPrompt
 }
 
@@ -37,7 +39,7 @@ func (d *recDesktop) Capture() (*image.RGBA, error) {
 }
 func (d *recDesktop) MouseMove(x, y int)                { d.add("move") }
 func (d *recDesktop) MouseMovePrimary(x, y int)         { d.add("primary") }
-func (d *recDesktop) Screens() (int, int, int, int)     { return 640, 360, 640, 360 }
+func (d *recDesktop) Screens() (int, int, int, int)     { return d.w, d.h, d.w, d.h }
 func (d *recDesktop) MouseButton(b int, down bool)      { d.add("button") }
 func (d *recDesktop) Wheel(dx, dy int)                  { d.add("wheel") }
 func (d *recDesktop) Key(vk uint16, down bool)          { d.add("key") }
@@ -73,11 +75,14 @@ func use(d interface {
 }
 
 func TestSecureRoute(t *testing.T) {
+	var away, valid, screenSecure atomic.Bool
+	valid.Store(true)
+	screenSecure.Store(true)
 	const all = "move primary button wheel key scan ß shortcut"
 	sock := filepath.Join(t.TempDir(), "s")
-	user := &recDesktop{name: "u"}
-	system := &recDesktop{name: "system", prompt: CredentialPrompt{Kind: "password", Ready: true}}
-	r := newSecureRoute(user, sock, func() uint32 { return 7 })
+	user := &recDesktop{name: "u", w: 640, h: 360}
+	system := &recDesktop{name: "system", w: 800, h: 600, prompt: CredentialPrompt{Kind: "password", Ready: true}}
+	r := newSecureRoute(user, sock, func() uint32 { return 7 }, func() bool { return !away.Load() })
 
 	use(r)
 	if user.take() != all {
@@ -97,7 +102,8 @@ func TestSecureRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		go func() {
-			_ = serveSecure(ln, system, secureEnv{session: func() uint32 { return session }, sas: func() error { system.add("SAS"); return nil }})
+			_ = serveSecure(ln, system, secureEnv{session: func() uint32 { return session }, sas: func() error { system.add("SAS"); return nil },
+				current: valid.Load, secure: screenSecure.Load})
 		}()
 		return ln
 	}
@@ -158,5 +164,65 @@ func TestSecureRoute(t *testing.T) {
 	}
 	if err := r.CredentialFill(`PC\a`, "geheim"); err == nil || user.take()+system.take() != "" {
 		t.Fatal("Kennwort ohne gesicherten Desktop weitergegeben")
+	}
+
+	// Sitzung per Remotedesktop belegt: Gezeigt und bedient wird der Bildschirm am Gerät
+	away.Store(true)
+	if !r.Away() || !r.SecureActive() || r.InputDesktopSecure() || r.Blocked() != "" {
+		t.Fatalf("Remotedesktop: %q", r.Blocked())
+	}
+	if w, h, _, _ := r.Screens(); w != 800 || h != 600 {
+		t.Fatalf("Maße der falschen Sitzung: %dx%d", w, h)
+	}
+	if m := r.Monitors(); len(m) != 1 || m[0].W != 800 {
+		t.Fatalf("Monitore der falschen Sitzung: %+v", m)
+	}
+	use(r)
+	if got := system.take(); got != all || user.take() != "" {
+		t.Fatalf("Eingaben in der falschen Sitzung: %q", got)
+	}
+	screenSecure.Store(false) // anderes Konto arbeitet am Gerät
+	time.Sleep(550 * time.Millisecond)
+	if r.Blocked() != "other" || !r.InputDesktopSecure() {
+		t.Fatalf("fremder Desktop: %q", r.Blocked())
+	}
+	valid.Store(false) // Bildschirm wechselt: Der alte Broker nimmt nichts mehr an
+	r.MouseMove(1, 1)
+	if system.take() != "" || r.Blocked() != "gone" {
+		t.Fatal("alter Broker bedient weiter")
+	}
+	if w, _, _, _ := r.Screens(); w != 800 {
+		t.Fatal("Maße gehen beim Wechsel verloren")
+	}
+	away.Store(false)
+	if w, _, _, _ := r.Screens(); w != 640 || r.Blocked() != "" {
+		t.Fatal("Rückkehr an das Gerät")
+	}
+}
+
+func TestRequestYield(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s")
+	if _, err := RequestYield(sock); err == nil {
+		t.Fatal("Übergabe ohne Gegenstelle")
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	env := secureEnv{session: func() uint32 { return 1 }}
+	go func() { _ = serveSecure(ln, &recDesktop{}, env) }()
+	if _, err := RequestYield(sock); err == nil || err.Error() != errNoYield.Error() {
+		t.Fatalf("Broker ohne Port: %v", err)
+	}
+	ln2, err := net.Listen("unix", sock+"2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln2.Close()
+	env.yield = func() ([]byte, error) { return []byte("sitzungen"), nil }
+	go func() { _ = serveSecure(ln2, &recDesktop{}, env) }()
+	if b, err := RequestYield(sock + "2"); err != nil || string(b) != "sitzungen" {
+		t.Fatalf("%q %v", b, err)
 	}
 }

@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"errors"
 	"image"
 	"net"
 
@@ -10,17 +11,19 @@ import (
 )
 
 // ServeSecure bedient den Broker-Socket, bis er geschlossen wird. Läuft als SYSTEM auf dem gesicherten Desktop.
-func ServeSecure(ln net.Listener) error {
+// yield (nur am Anmeldebildschirm) gibt den Port an den Agenten des Benutzers ab.
+func ServeSecure(ln net.Listener, yield func() ([]byte, error)) error {
 	SignIn = true
 	d, err := New()
 	if err != nil {
 		return err
 	}
-	return serveSecure(ln, d.(*winDesktop), secureEnv{session: winsession.Current, sas: winsession.RequestSAS})
+	return serveSecure(ln, d.(*winDesktop), secureEnv{session: winsession.Current, sas: winsession.RequestSAS,
+		current: winsession.OnConsole, secure: func() bool { return inputDesktop() != "Default" }, yield: yield})
 }
 
-// secureDesktop: Bild und Eingaben über secureRoute, alles Übrige (Monitore, Auflösung) direkt am Desktop
-// des Benutzers.
+// secureDesktop: Bild, Eingaben und Monitore über secureRoute, Auflösung und virtueller Monitor direkt am Desktop
+// des Benutzers und nur, solange dessen Sitzung am Gerät ist.
 type secureDesktop struct {
 	*winDesktop
 	r *secureRoute
@@ -32,9 +35,15 @@ func WithSecure(d Desktop, socket string) Desktop {
 	if !ok || socket == "" {
 		return d
 	}
-	return &secureDesktop{winDesktop: w, r: newSecureRoute(w, socket, winsession.Current)}
+	return &secureDesktop{winDesktop: w, r: newSecureRoute(w, socket, winsession.Console, winsession.OnConsole)}
 }
 
+var errAway = errors.New("Erst möglich, wenn die Windows-Sitzung wieder am Rechner geöffnet ist")
+
+func (d *secureDesktop) Away() bool                         { return d.r.Away() }
+func (d *secureDesktop) Blocked() string                    { return d.r.Blocked() }
+func (d *secureDesktop) Screens() (int, int, int, int)      { return d.r.Screens() }
+func (d *secureDesktop) Monitors() []Monitor                { return d.r.Monitors() }
 func (d *secureDesktop) SecureActive() bool                 { return d.r.SecureActive() }
 func (d *secureDesktop) InputDesktopSecure() bool           { return d.r.InputDesktopSecure() }
 func (d *secureDesktop) Capture() (*image.RGBA, error)      { return d.r.Capture() }
@@ -53,3 +62,42 @@ func (d *secureDesktop) CredentialPrompt(account string) (CredentialPrompt, erro
 func (d *secureDesktop) CredentialFill(account, password string) error {
 	return d.r.CredentialFill(account, password)
 }
+
+func (d *secureDesktop) Modes() (Mode, []Mode, error) {
+	if d.r.Away() {
+		return Mode{}, nil, errAway
+	}
+	return d.winDesktop.Modes()
+}
+
+func (d *secureDesktop) SetMode(m Mode) error {
+	if d.r.Away() {
+		return errAway
+	}
+	return d.winDesktop.SetMode(m)
+}
+
+func (d *secureDesktop) Display(name string) Moder {
+	if d.r.Away() {
+		return awayModes{}
+	}
+	return d.winDesktop.Display(name)
+}
+
+func (d *secureDesktop) ExtendTopology() {
+	if !d.r.Away() {
+		d.winDesktop.ExtendTopology()
+	}
+}
+
+func (d *secureDesktop) ExtendVirtual() {
+	if !d.r.Away() {
+		d.winDesktop.ExtendVirtual()
+	}
+}
+
+type awayModes struct{}
+
+func (awayModes) Modes() (Mode, []Mode, error) { return Mode{}, nil, errAway }
+func (awayModes) SetMode(Mode) error           { return errAway }
+func (awayModes) RestoreMode() error           { return nil } // mit dem Wechsel gilt ohnehin die Windows-Einstellung

@@ -46,10 +46,8 @@ var (
 	serveSecure   = func(state string) error { return errors.New("gibt es nur unter Windows") }
 	withSecure    = func(d desktop.Desktop) desktop.Desktop { return d }
 	prepareSignIn = func(data, state string) error { return errors.New("gibt es nur unter Windows") }
+	runSignIn     func(k *portKeeper, state string)
 )
-
-// exitPortBusy meldet dem Dienst: Ein anderer Agent bedient den Port bereits.
-const exitPortBusy = 4
 
 func main() {
 	if runHelper != nil && len(os.Args) == 2 && os.Args[1] == "-helper" {
@@ -193,44 +191,40 @@ func main() {
 	if err := ws.LoadCert(certFile, keyFile); err != nil {
 		log.Fatalf("Zertifikat: %v", err)
 	}
-	srv := &http.Server{
-		Handler:           ws.Handler(),
-		ReadTimeout:       0, // Uploads und Datenströme dürfen lange dauern; Kopfzeilen sind begrenzt
-		WriteTimeout:      0,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          log.New(io.Discard, "", 0), // TLS-Handshake-Rauschen (selbstsigniert) nicht loggen
-		TLSConfig: &tls.Config{
-			MinVersion:     tls.VersionTLS12,
-			GetCertificate: ws.GetCertificate, // Zertifikatswechsel über die Oberfläche ohne Neustart
-			// TLS 1.2 nur mit ECDHE und AEAD; TLS 1.3 nutzt ohnehin nur AEAD-Suites.
-			CipherSuites: []uint16{
-				tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-				tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-				tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,
+	handler := ws.Handler()
+	newServer := func() *http.Server {
+		return &http.Server{
+			Handler:           handler,
+			ReadTimeout:       0, // Uploads und Datenströme dürfen lange dauern; Kopfzeilen sind begrenzt
+			WriteTimeout:      0,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+			MaxHeaderBytes:    64 << 10,
+			ErrorLog:          log.New(io.Discard, "", 0), // TLS-Handshake-Rauschen (selbstsigniert) nicht loggen
+			TLSConfig: &tls.Config{
+				MinVersion:     tls.VersionTLS12,
+				GetCertificate: ws.GetCertificate, // Zertifikatswechsel über die Oberfläche ohne Neustart
+				// TLS 1.2 nur mit ECDHE und AEAD; TLS 1.3 nutzt ohnehin nur AEAD-Suites.
+				CipherSuites: []uint16{
+					tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+					tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+					tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,
+				},
 			},
-		},
-	}
-	ln, err := net.Listen("tcp", cfg.Listen)
-	// Bei der Anmeldung löst dieser Agent den vom Anmeldebildschirm ab. Kurz warten, bis der Port frei ist.
-	for end := time.Now().Add(listenWait); err != nil && time.Now().Before(end); {
-		time.Sleep(250 * time.Millisecond)
-		ln, err = net.Listen("tcp", cfg.Listen)
-	}
-	if err != nil {
-		if *signIn != "" { // Port gehört dem Agenten eines Benutzers (z. B. Remotedesktop), der Dienst versucht es später
-			log.Printf("Anmeldebildschirm: Port %s belegt", cfg.Listen)
-			os.Exit(exitPortBusy)
 		}
+	}
+	if *signIn != "" {
+		log.Printf("remotelyOxygen %s am Anmeldebildschirm – Zertifikat SHA-256 %s", version, fp)
+		runSignIn(&portKeeper{ws: ws, mk: newServer, addr: cfg.Listen, retry: time.Second}, *signIn)
+		return
+	}
+	ln, err := listenOrTakeOver(cfg.Listen, listenWait, ws)
+	if err != nil {
 		log.Fatalf("Port %s: %v", cfg.Listen, err)
 	}
 	log.Printf("remotelyOxygen %s auf https://%s – Zertifikat SHA-256 %s", version, cfg.Listen, fp)
-	if *signIn != "" {
-		log.Fatal(srv.ServeTLS(ln, "", ""))
-	}
 	if attachLocalChat != nil {
 		attachLocalChat(ws)
 	}
-	runAgent(srv, ln, ws)
+	runAgent(newServer(), ln, ws)
 }

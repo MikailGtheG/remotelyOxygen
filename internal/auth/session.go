@@ -116,7 +116,6 @@ func (s *Store) Create(id Identity, opts ...func(*Session)) *Session {
 	for _, o := range opts {
 		o(sess)
 	}
-	sess.ctx, sess.cancel = context.WithCancel(context.Background())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, v := range s.m {
@@ -124,6 +123,12 @@ func (s *Store) Create(id Identity, opts ...func(*Session)) *Session {
 			s.revokeLocked(k)
 		}
 	}
+	s.addLocked(sess, now)
+	return sess
+}
+
+func (s *Store) addLocked(sess *Session, now time.Time) {
+	sess.ctx, sess.cancel = context.WithCancel(context.Background())
 	s.m[sess.ID] = sess
 	sess.timer = time.AfterFunc(s.remaining(sess, now), func() {
 		s.mu.Lock()
@@ -139,7 +144,6 @@ func (s *Store) Create(id Identity, opts ...func(*Session)) *Session {
 		}
 		sess.timer.Reset(left)
 	})
-	return sess
 }
 
 func (s *Store) expired(v *Session, now time.Time) bool {

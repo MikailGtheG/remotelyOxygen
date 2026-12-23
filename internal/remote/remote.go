@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"hash/crc32"
 	"image/jpeg"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
@@ -29,6 +31,8 @@ type Remote struct {
 	changed map[string]bool // temporär umgestellte Anzeigegeräte
 
 	virt virtualState // virtueller Monitor
+
+	phase atomic.Value // string, siehe SetPhase
 }
 
 func New(d desktop.Desktop) *Remote { return &Remote{d: d, cap: desktop.NewCapturer(d)} }
@@ -299,7 +303,6 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 	}
 }
 
-// watchSecure meldet Sperrbildschirm/UAC (sicherer Desktop) an den Viewer.
 // watchPeers schickt die Teilnehmerliste mit Farben, sobald sich etwas ändert.
 func (rm *Remote) watchPeers(ws *wsock.Conn, viewer string, details bool, done <-chan struct{}) {
 	t := time.NewTicker(time.Second)
@@ -321,20 +324,60 @@ func (rm *Remote) watchPeers(ws *wsock.Conn, viewer string, details bool, done <
 	}
 }
 
+// SetPhase: "logon", während Windows nach der Anmeldung den Desktop lädt und der nächste Agent übernimmt.
+func (rm *Remote) SetPhase(p string) { rm.phase.Store(p) }
+
+// status beschreibt für den Viewer, was der Rechner gerade zeigt.
+type status struct {
+	T     string `json:"t"`
+	On    bool   `json:"on"`              // Eingaben sind gerade nicht möglich
+	Why   string `json:"why,omitempty"`   // Grund, siehe desktop.Router; "guest" = nur Administratoren
+	Away  bool   `json:"away,omitempty"`  // die Sitzung des Benutzers ist nicht am Gerät (z. B. Remotedesktop)
+	Phase string `json:"phase,omitempty"` // siehe SetPhase
+}
+
+func (rm *Remote) status(admin bool) status {
+	st := status{T: "secure", On: rm.d.InputDesktopSecure()}
+	st.Phase, _ = rm.phase.Load().(string)
+	if r, ok := rm.d.(desktop.Router); ok {
+		st.Away = r.Away()
+		if st.On {
+			st.Why = r.Blocked()
+		}
+	}
+	if !st.On && !admin && rm.secureActive() {
+		st.On, st.Why = true, "guest"
+	}
+	return st
+}
+
+// watchSecure meldet dem Viewer Sperrbildschirm, UAC, Wechsel zu Remotedesktop und die Windows-Anmeldung.
 func (rm *Remote) watchSecure(ws *wsock.Conn, admin bool, done <-chan struct{}) {
-	blocked := func() bool { return rm.d.InputDesktopSecure() || !admin && rm.secureActive() }
-	last := blocked()
-	_ = ws.WriteText(fmt.Sprintf(`{"t":"secure","on":%v}`, last))
-	t := time.NewTicker(500 * time.Millisecond)
+	send := func(v any) bool {
+		b, _ := json.Marshal(v)
+		return ws.WriteText(string(b)) == nil
+	}
+	last := rm.status(admin)
+	screens := rm.Info()
+	if !send(last) {
+		return
+	}
+	t := time.NewTicker(250 * time.Millisecond)
 	defer t.Stop()
 	for {
 		select {
 		case <-done:
 			return
 		case <-t.C:
-			if now := blocked(); now != last {
-				last = now
-				if ws.WriteText(fmt.Sprintf(`{"t":"secure","on":%v}`, now)) != nil {
+			now := rm.status(admin)
+			if now != last && !send(now) {
+				return
+			}
+			last = now
+			// Anderer Bildschirm, andere Größe: ohne neue Maße träfe die Maus daneben
+			if s := rm.Info(); s["w"] > 0 && !maps.Equal(s, screens) {
+				screens = s
+				if !send(map[string]any{"t": "screens", "screens": s, "monitors": rm.monitorInfo()}) {
 					return
 				}
 			}

@@ -63,6 +63,9 @@ function dropMenu(anchor, items) {
   });
 }
 
+// „Ordner freigeben“ und ähnliche Zeilen: öffnen schon beim einfachen Klick
+const isAdd = (e) => !!e && ['add', 'addfiles', 'adddir'].includes(e.kind);
+
 // ------------------------------------------------------------------ Fenster (eine Seite)
 class Pane {
   constructor(fm, fs, side) {
@@ -108,7 +111,7 @@ class Pane {
     this.list.addEventListener('focus', () => this.fm.activate(this));
     this.list.addEventListener('keydown', (e) => this.onKey(e));
     this.tbody.addEventListener('click', (e) => this.onClick(e));
-    this.tbody.addEventListener('dblclick', (e) => { const i = this.rowIndex(e); if (i >= 0) this.open(i); });
+    this.tbody.addEventListener('dblclick', (e) => { const i = this.rowIndex(e); if (i >= 0 && !isAdd(this.rows[i])) this.open(i); });
     this.tbody.addEventListener('contextmenu', (e) => this.onContext(e));
     this.list.addEventListener('dragstart', (e) => this.onDragStart(e));
     this.list.addEventListener('dragover', (e) => this.onDragOver(e));
@@ -219,14 +222,22 @@ class Pane {
     return [nm, h('td', { class: 'ty' }, type), h('td', { class: 'num' }, size), h('td', { class: 'dt' }, date)];
   }
 
+  // Auswahl und Cursor an den vorhandenen Zeilen zeigen. Ein Klick darf die Zeilen nicht neu aufbauen: Sonst
+  // verschwindet das angeklickte Element, und Doppelklick wie Ziehen mit der Maus laufen ins Leere.
+  mark() {
+    this.rows.forEach((e, i) => {
+      const c = this.tbody.children[i].classList;
+      c.toggle('sel', this.sel.has(e.path) && !e.parentRow && !e.sep && !e.kind);
+      c.toggle('cur', i === this.cursor);
+    });
+  }
+
   render() {
-    const sel = this.sel;
     this.tbody.replaceChildren(...this.rows.map((e, i) => {
       const tr = h('tr', { 'data-i': i, class: (e.sep ? 'sep' : '') + (e.hidden ? ' dim' : ''), draggable: e.sep || e.parentRow || e.kind ? 'false' : 'true' }, ...this.cells(e));
-      if (sel.has(e.path) && !e.parentRow && !e.sep && !e.kind) tr.classList.add('sel');
-      if (i === this.cursor) tr.classList.add('cur');
       return tr;
     }));
+    this.mark();
     if (!this.rows.length) this.tbody.append(h('tr', {}, h('td', { class: 'empty', colspan: '4' }, 'Leerer Ordner')));
     for (const th of this.thead.querySelectorAll('th')) {
       const on = th.dataset.sort === this.fm.opts.sort && !this.isDriveList();
@@ -305,7 +316,9 @@ class Pane {
       this.anchor = i;
     }
     this.cursor = i;
-    this.render();
+    this.mark();
+    this.status();
+    this.scrollToCursor();
     this.fm.update();
   }
 
@@ -317,7 +330,7 @@ class Pane {
     else if (e.ctrlKey || e.metaKey) this.setCursor(i, { toggle: true });
     else this.setCursor(i, { only: true });
     const r = this.rows[i];
-    if (r && r.kind && ['add', 'addfiles', 'adddir'].includes(r.kind)) this.open(i);
+    if (isAdd(r)) this.open(i);
   }
 
   onContext(e) {

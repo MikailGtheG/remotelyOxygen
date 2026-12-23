@@ -56,6 +56,12 @@ func Current() uint32 {
 	return id
 }
 
+// Console: Sitzung am Bildschirm des Geräts, 0xFFFFFFFF während eines Wechsels.
+func Console() uint32 {
+	id, _, _ := procConsole.Call()
+	return uint32(id)
+}
+
 // OnConsole: Dieser Prozess läuft in der Konsolensitzung.
 func OnConsole() bool {
 	id, _, _ := procConsole.Call()

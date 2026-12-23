@@ -18,15 +18,25 @@ import (
 // Sperrbildschirm und UAC-Abfragen erreicht. Beide beenden sich selbst, wenn die Lage wechselt.
 type signIn struct {
 	proc    syscall.Handle
+	idle    bool // Agent am Anmeldebildschirm, sonst Broker
 	exe     string
 	built   time.Time // Stand der Programmdatei beim Start
 	started time.Time
 	next    time.Time
 	wait    time.Duration
-	hold    time.Time // bis dahin den Port nicht belegen
+	logon   time.Time // letzte Windows-Anmeldung
 }
 
 func (g *signIn) check() {
+	// Der Agent am Anmeldebildschirm gibt den Port von selbst ab. Darf der Agent des Benutzers ihn nicht darum bitten
+	// (Konto ohne Administratorrechte), macht ihm der Dienst Platz.
+	if !g.logon.IsZero() && time.Since(g.logon) > 75*time.Second {
+		if g.started.Before(g.logon) && g.idle {
+			g.kill()
+			g.next = time.Now().Add(10 * time.Second)
+		}
+		g.logon = time.Time{}
+	}
 	if g.proc != 0 {
 		if ev, _ := syscall.WaitForSingleObject(g.proc, 0); ev != syscall.WAIT_OBJECT_0 {
 			if st, err := os.Stat(g.exe); err != nil || st.ModTime().Equal(g.built) {
@@ -38,16 +48,17 @@ func (g *signIn) check() {
 		}
 		syscall.CloseHandle(g.proc)
 		g.proc = 0
-		if time.Since(g.started) > time.Minute {
-			g.wait = 0
+		if time.Since(g.started) > 5*time.Second { // regulärer Wechsel, der Nachfolger soll sofort bereitstehen
+			g.wait, g.next = 0, time.Time{}
+		} else {
+			g.backoff()
 		}
-		g.backoff()
 	}
 	if time.Now().Before(g.next) {
 		return
 	}
 	idle := winsession.AtSignIn()
-	if idle && time.Now().Before(g.hold) || !idle && winsession.ConsoleUser() == "" {
+	if !idle && winsession.ConsoleUser() == "" {
 		return
 	}
 	exe, data := parameter("Agent"), parameter("Data")
@@ -69,7 +80,7 @@ func (g *signIn) check() {
 		g.backoff()
 		return
 	}
-	g.proc, g.started, g.exe, g.built = p, time.Now(), exe, st.ModTime()
+	g.proc, g.started, g.exe, g.built, g.idle = p, time.Now(), exe, st.ModTime(), idle
 }
 
 // backoff: 2, 4, 8 … höchstens 30 Sekunden bis zum nächsten Versuch.
@@ -78,12 +89,8 @@ func (g *signIn) backoff() {
 	g.next = time.Now().Add(g.wait)
 }
 
-// release gibt den Port bei jeder Anmeldung frei – auch per Remotedesktop, wenn die Konsole leer bleibt –
-// und lässt dem Agenten des Benutzers Zeit zum Start.
-func (g *signIn) release() {
-	g.kill()
-	g.wait, g.next, g.hold = 0, time.Time{}, time.Now().Add(30*time.Second)
-}
+// wake: Sitzungswechsel (Anmeldung, Sperre, Remotedesktop). Nicht erst das Ende einer Wartezeit abwarten.
+func (g *signIn) wake() { g.wait, g.next = 0, time.Time{} }
 
 func (g *signIn) kill() {
 	if g.proc == 0 {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ type FakeDesktop struct {
 	Events  []string
 	typed   strings.Builder
 	secure  atomic.Bool
+	away    atomic.Bool
 	prompt  CredentialPrompt
 	orig    Mode // Auflösung vor der ersten Änderung
 }
@@ -211,6 +213,34 @@ func (f *FakeDesktop) Snapshot() []string {
 
 // SetSecure simuliert Sperrbildschirm/UAC (Tests).
 func (f *FakeDesktop) SetSecure(on bool) { f.secure.Store(on) }
+
+// SetAway simuliert eine Sitzung, die per Remotedesktop belegt ist (Tests). Am Gerät ist der Bildschirm dann kleiner.
+func (f *FakeDesktop) SetAway(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.away.Store(on)
+	f.W, f.H, f.PW, f.PH = 1280, 800, 1280, 800
+	if on {
+		f.W, f.H, f.PW, f.PH = 1024, 768, 1024, 768
+	}
+}
+
+func (f *FakeDesktop) Away() bool { return f.away.Load() }
+func (f *FakeDesktop) Blocked() string {
+	if f.secure.Load() {
+		return "gone"
+	}
+	return ""
+}
+
+// ServeFake bedient den Broker-Socket mit dem nachgebildeten Desktop.
+func ServeFake(ln net.Listener, d Desktop, yield func() ([]byte, error)) error {
+	return serveSecure(ln, fakeShortcut{d.(*FakeDesktop)}, secureEnv{session: func() uint32 { return 1 }, sas: d.SecureAttention, yield: yield})
+}
+
+type fakeShortcut struct{ *FakeDesktop }
+
+func (f fakeShortcut) Shortcut(a []KeyAction) error { return RunKeys(f.FakeDesktop, a) }
 
 // SetPrompt simuliert eine Kennwortabfrage auf dem gesicherten Desktop (Tests).
 func (f *FakeDesktop) SetPrompt(p CredentialPrompt) {

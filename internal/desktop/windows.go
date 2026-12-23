@@ -426,9 +426,14 @@ func (d *winDesktop) InputDesktopSecure() bool {
 	if SignIn { // wir laufen selbst auf diesem Desktop
 		return false
 	}
+	return !strings.EqualFold(inputDesktop(), "Default")
+}
+
+// inputDesktop: Name des Desktops, der gerade Bildschirm und Tastatur hat; leer, wenn er sich nicht öffnen lässt.
+func inputDesktop() string {
 	h, _, _ := procOpenInputDesktop.Call(0, 0, 0x0001) // DESKTOP_READOBJECTS
 	if h == 0 {
-		return true
+		return ""
 	}
 	defer procCloseDesktop.Call(h)
 	var buf [64]uint16
@@ -436,7 +441,7 @@ func (d *winDesktop) InputDesktopSecure() bool {
 	r, _, _ := procGetUserObjectInformationW.Call(h, 2, // UOI_NAME
 		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*2), uintptr(unsafe.Pointer(&need)))
 	if r == 0 {
-		return true
+		return ""
 	}
-	return !strings.EqualFold(syscall.UTF16ToString(buf[:]), "Default")
+	return syscall.UTF16ToString(buf[:])
 }

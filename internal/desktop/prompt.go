@@ -24,6 +24,16 @@ type Prompter interface {
 // Gäste dürfen dort nichts eingeben (sie könnten sonst UAC-Abfragen bestätigen).
 type Securer interface{ SecureActive() bool }
 
+// Router ist optional: Desktops, die immer dem Bildschirm am Gerät folgen, auch wenn die Sitzung des Benutzers
+// woanders läuft (Remotedesktop) oder Windows den gesicherten Desktop zeigt.
+type Router interface {
+	// Away: Die Sitzung des Benutzers ist gerade nicht am Gerät. Gezeigt wird dann, was am Gerät zu sehen ist.
+	Away() bool
+	// Blocked: warum gerade keine Eingaben möglich sind. "" = möglich, "gone" = Startdienst nicht erreichbar,
+	// "other" = am Gerät arbeitet ein anderes Konto.
+	Blocked() string
+}
+
 var (
 	ErrNoPrompt    = errors.New("Windows zeigt gerade keine Kennwortabfrage")
 	ErrPINPrompt   = errors.New("Windows fragt nach der PIN. Bitte unter „Anmeldeoptionen“ das Kennwort wählen")

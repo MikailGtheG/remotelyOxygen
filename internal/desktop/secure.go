@@ -5,6 +5,10 @@ package desktop
 // Broker. Er nimmt Bild- und Eingabeaufträge über einen Unix-Socket entgegen. Der Socket liegt in einem Ordner,
 // den nur SYSTEM und Administratoren öffnen dürfen: Ein Programm ohne erhöhte Rechte kann darüber also keine
 // UAC-Abfrage bestätigen. Netzwerkzugang hat der Broker nicht.
+//
+// Der Broker läuft immer in der Konsolensitzung, also auf dem Bildschirm am Gerät. Verlässt die Sitzung des Benutzers
+// das Gerät (Remotedesktop), zeigt Windows dort die Anmeldung. Der Agent bleibt erreichbar und leitet Bild und
+// Eingaben so lange zum Broker, bis die Sitzung zurück ist.
 
 import (
 	"bufio"
@@ -27,11 +31,20 @@ type secureReq struct {
 	Password string
 }
 
+// screenInfo: Bildschirm am Gerät aus Sicht des Brokers.
+type screenInfo struct {
+	VW, VH, PW, PH int
+	Monitors       []Monitor
+	Secure         bool // Windows zeigt Anmeldung, Sperrbildschirm oder UAC, nicht den Desktop eines Benutzers
+}
+
 type secureResp struct {
 	Err     string
 	Session uint32
 	W, H    int // Bildgröße, danach folgen W*H*4 Byte RGBA
 	Prompt  CredentialPrompt
+	Screen  screenInfo
+	Data    []byte
 }
 
 // localDesktop: was Broker und Umleitung vom eigentlichen Desktop brauchen.
@@ -45,6 +58,9 @@ type localDesktop interface {
 type secureEnv struct {
 	session func() uint32
 	sas     func() error
+	current func() bool            // der Broker gehört noch zum Bildschirm am Gerät
+	secure  func() bool            // siehe screenInfo.Secure
+	yield   func() ([]byte, error) // Port an den Agenten des Benutzers abgeben (nur am Anmeldebildschirm)
 }
 
 func serveSecure(ln net.Listener, d localDesktop, env secureEnv) error {
@@ -64,6 +80,9 @@ func serveSecureConn(d localDesktop, env secureEnv, c net.Conn) {
 	for {
 		var q secureReq
 		if dec.Decode(&q) != nil {
+			return
+		}
+		if env.current != nil && !env.current() { // Bildschirm hat gewechselt, der nächste Broker übernimmt
 			return
 		}
 		r, pix := handleSecure(d, env, &q)
@@ -109,6 +128,16 @@ func handleSecure(d localDesktop, env secureEnv, q *secureReq) (r secureResp, pi
 		err = d.Shortcut(q.Acts)
 	case "sas":
 		err = env.sas()
+	case "screen":
+		s := &r.Screen
+		s.VW, s.VH, s.PW, s.PH = d.Screens()
+		s.Monitors, s.Secure = Monitors(d), env.secure == nil || env.secure()
+	case "yield":
+		if env.yield == nil {
+			err = errNoYield
+		} else {
+			r.Data, err = env.yield()
+		}
 	case "prompt":
 		r.Prompt, err = d.CredentialPrompt(q.Account)
 	case "fill":
@@ -166,6 +195,29 @@ func (l *secureLink) connectLocked() error {
 	return err
 }
 
+var errNoYield = errors.New("Dieser Prozess bedient den Port nicht")
+
+// RequestYield bittet den Agenten am Anmeldebildschirm um Port und Sitzungen.
+func RequestYield(socket string) ([]byte, error) {
+	c, err := net.DialTimeout("unix", socket, 2*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if err := gob.NewEncoder(c).Encode(secureReq{Op: "yield"}); err != nil {
+		return nil, err
+	}
+	var r secureResp
+	if err := gob.NewDecoder(c).Decode(&r); err != nil {
+		return nil, err
+	}
+	if r.Err != "" {
+		return nil, errors.New(r.Err)
+	}
+	return r.Data, nil
+}
+
 var errSecureGone = errors.New("Der Startdienst stellt den gesicherten Desktop nicht bereit")
 
 func (l *secureLink) roundLocked(q secureReq, limit time.Duration) (secureResp, []byte, error) {
@@ -211,21 +263,65 @@ func (l *secureLink) ready() bool {
 	return l.connectLocked() == nil
 }
 
-// secureRoute leitet Bild und Eingaben an den Broker um, solange der gesicherte Desktop aktiv ist.
+// secureRoute leitet Bild und Eingaben an den Broker um, solange der gesicherte Desktop aktiv ist oder die Sitzung
+// des Benutzers nicht am Gerät läuft.
 type secureRoute struct {
 	local         localDesktop
-	view, in, ask secureLink // getrennt, damit weder Bilder noch Abfragen die Eingaben aufhalten
+	home          func() bool // die Sitzung dieses Agenten ist am Gerät
+	view, in, ask secureLink  // getrennt, damit weder Bilder noch Abfragen die Eingaben aufhalten
+
+	mu     sync.Mutex
+	screen screenInfo
+	at     time.Time
 }
 
-func newSecureRoute(d localDesktop, socket string, session func() uint32) *secureRoute {
+// session: Sitzung, die gerade am Gerät ist. Nur deren Broker wird benutzt.
+func newSecureRoute(d localDesktop, socket string, session func() uint32, home func() bool) *secureRoute {
 	link := func() secureLink { return secureLink{path: socket, session: session} }
-	return &secureRoute{local: d, view: link(), in: link(), ask: link()}
+	return &secureRoute{local: d, home: home, view: link(), in: link(), ask: link()}
 }
 
-func (d *secureRoute) SecureActive() bool { return d.local.InputDesktopSecure() }
+func (d *secureRoute) Away() bool { return !d.home() }
 
-// InputDesktopSecure meldet nur noch, wenn der gesicherte Desktop nicht bedienbar ist.
-func (d *secureRoute) InputDesktopSecure() bool { return d.SecureActive() && !d.in.ready() }
+func (d *secureRoute) SecureActive() bool { return d.Away() || d.local.InputDesktopSecure() }
+
+func (d *secureRoute) Blocked() string {
+	if !d.SecureActive() {
+		return ""
+	}
+	if !d.in.ready() {
+		return "gone"
+	}
+	if s, ok := d.remoteScreen(); d.Away() && ok && !s.Secure {
+		return "other"
+	}
+	return ""
+}
+
+// InputDesktopSecure meldet nur noch, wenn der Bildschirm am Gerät nicht bedienbar ist.
+func (d *secureRoute) InputDesktopSecure() bool { return d.Blocked() != "" }
+
+// remoteScreen: Maße beim Broker, höchstens eine halbe Sekunde alt. Beim Wechsel zwischen zwei Brokern
+// gelten die letzten bekannten weiter.
+func (d *secureRoute) remoteScreen() (screenInfo, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if time.Since(d.at) > 500*time.Millisecond {
+		if r, _, err := d.in.do(secureReq{Op: "screen"}, 3*time.Second); err == nil {
+			d.screen, d.at = r.Screen, time.Now()
+		}
+	}
+	return d.screen, d.screen.VW > 0
+}
+
+func (d *secureRoute) Monitors() []Monitor {
+	if d.Away() {
+		if s, ok := d.remoteScreen(); ok {
+			return s.Monitors
+		}
+	}
+	return Monitors(d.local)
+}
 
 func (d *secureRoute) send(q secureReq) error {
 	_, _, err := d.in.do(q, 5*time.Second)
@@ -335,5 +431,12 @@ func (d *secureRoute) CredentialFill(account, password string) error {
 	return err
 }
 
-// Screens: Beide Desktops einer Sitzung haben dieselbe Größe.
-func (d *secureRoute) Screens() (int, int, int, int) { return d.local.Screens() }
+// Screens: Beide Desktops einer Sitzung haben dieselbe Größe, zwei Sitzungen nicht.
+func (d *secureRoute) Screens() (int, int, int, int) {
+	if d.Away() {
+		if s, ok := d.remoteScreen(); ok {
+			return s.VW, s.VH, s.PW, s.PH
+		}
+	}
+	return d.local.Screens()
+}

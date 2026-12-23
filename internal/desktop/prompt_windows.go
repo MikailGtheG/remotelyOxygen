@@ -4,8 +4,11 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
+	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/winsession"
@@ -30,17 +33,48 @@ func (d *winDesktop) CredentialPrompt(account string) (CredentialPrompt, error) 
 	if !SignIn {
 		return p, ErrNoPrompt
 	}
-	err := withUI(3*time.Second, func(s *uiSession) error {
+	err := withUI(8*time.Second, func(s *uiSession) error {
 		if err := s.load(); err != nil {
 			return err
 		}
+		notePrompt(s.list)
 		v := analysePrompt(s.list, promptNames(account))
 		p.Kind, p.UAC = v.kind, v.uac
 		own := !v.uac && strings.EqualFold(winsession.ConsoleUser(), account)
 		p.Ready = v.kind == "password" && !lockedForOther(v, account) && (v.user >= 0 || v.match || v.tile >= 0 || own)
 		return nil
 	})
+	if err != nil {
+		noteLine("Anmeldemaske: " + err.Error())
+	}
 	return p, err
+}
+
+var promptNote struct {
+	sync.Mutex
+	last string
+}
+
+// noteLine protokolliert nur Änderungen: Abgefragt wird jede Sekunde.
+func noteLine(s string) {
+	promptNote.Lock()
+	defer promptNote.Unlock()
+	if s != promptNote.last {
+		promptNote.last = s
+		log.Print(s)
+	}
+}
+
+// notePrompt hält fest, was die UI-Automatisierung sieht: Programme, Arten und Zahl der Elemente, keine Namen.
+func notePrompt(list []uiElement) {
+	n, pw := map[string]int{}, 0
+	for _, e := range list {
+		n[fmt.Sprintf("%s:%d", e.process, e.kind)]++
+		if e.password {
+			pw++
+		}
+	}
+	noteLine(fmt.Sprintf("Anmeldemaske: %d Elemente, %d Kennwortfelder, %v", len(list), pw, n))
 }
 
 func (d *winDesktop) CredentialFill(account, password string) error {

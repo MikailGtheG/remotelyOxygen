@@ -187,6 +187,27 @@ func (s *Server) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 // Sessions gibt den Sitzungsspeicher frei (Tests).
 func (s *Server) Sessions() *auth.Store { return s.sessions }
 
+// SetPhase zeigt den Zuschauern den Stand der Windows-Anmeldung ("logon" = Desktop wird geladen, "" = keine).
+func (s *Server) SetPhase(phase string) {
+	if s.remote != nil {
+		s.remote.SetPhase(phase)
+	}
+}
+
+// Handover liefert die Sitzungen für den Agenten, der diesen ablöst. Danach darf dieser Server keine
+// Anfragen mehr annehmen: stop schließt ihn, erst dann enden die Sitzungen und mit ihnen die Verbindungen.
+func (s *Server) Handover(stop func()) ([]byte, error) {
+	data, err := s.sessions.Export()
+	if err != nil {
+		return nil, err
+	}
+	s.SetPhase("logon")
+	time.Sleep(150 * time.Millisecond) // Meldung noch zustellen
+	stop()
+	s.sessions.RevokeAll()
+	return data, nil
+}
+
 func clientIP(r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
