@@ -164,16 +164,25 @@ func (d *winDesktop) CredentialFill(account, password string) error {
 		write(password)
 		d.Key(0x0D, true)
 		d.Key(0x0D, false)
-		time.Sleep(1500 * time.Millisecond)
-		if s.load() == nil { // Lehnt Windows ab, steht hier der Grund
-			var said []string
-			for _, e := range s.list {
-				if e.usable && e.kind == uiText && e.name != "" && promptHosts[strings.ToLower(e.process)] {
-					said = append(said, e.name)
-				}
-			}
-			log.Printf("Nach der Anmeldung zeigt Windows: %q", said)
+		go noteResult() // nicht abwarten: Mit der Anmeldung endet dieser Prozess, die Antwort muss vorher hinaus
+		return nil
+	})
+}
+
+// noteResult hält fest, was Windows nach dem Bestätigen zeigt. Bei einer Ablehnung ist das der Grund.
+func noteResult() {
+	time.Sleep(1500 * time.Millisecond)
+	_ = withUI(5*time.Second, func(s *uiSession) error {
+		if err := s.load(); err != nil {
+			return err
 		}
+		var said []string
+		for _, e := range s.list {
+			if e.usable && e.kind == uiText && e.name != "" && promptHosts[strings.ToLower(e.process)] {
+				said = append(said, e.name)
+			}
+		}
+		log.Printf("Nach der Anmeldung zeigt Windows: %q", said)
 		return nil
 	})
 }
