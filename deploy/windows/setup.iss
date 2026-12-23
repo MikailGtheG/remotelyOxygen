@@ -36,7 +36,7 @@ LicenseFile=..\..\LICENSE
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [Tasks]
-Name: "firewall"; Description: "Windows-Firewall für private und Domänennetze öffnen (alle Quelladressen)"; Check: CanSetFirewall
+Name: "firewall"; Description: "Windows-Firewall für den Port öffnen (alle Netzwerkprofile; Quelladressen wie konfiguriert)"
 Name: "desktop"; Description: "Verknüpfung zur Weboberfläche auf dem Desktop"; Flags: unchecked
 Name: "vdd"; Description: "Virtuellen Monitor bereitstellen (Fernsteuerung ohne angeschlossenen Monitor, unsichtbarer Zusatzmonitor)"; Flags: unchecked
 
@@ -146,11 +146,6 @@ end;
 function KeepConfig: Boolean;
 begin
   Result := HasConfig and (Existing.Values[0] or Existing.Values[1]);
-end;
-
-function CanSetFirewall: Boolean;
-begin
-  Result := not KeepConfig;
 end;
 
 // Konto für die geplante Aufgabe. Als SYSTEM (Softwareverteilung) gibt es keinen sinnvollen Anmelder,
@@ -335,12 +330,14 @@ begin
   if PostError = '' then begin
     Args := '-Action Register -Bin "' + ExpandConstant('{app}\oxygen-agent.exe') + '" -Data "' + DataDir +
       '" -User "' + AccountName + '" -Port ' + GetPort('');
-    if KeepConfig then
-      Args := Args + ' -KeepFirewall'
-    else if WizardIsTaskSelected('firewall') and (NetParam <> '') then
+    // Firewall-Aufgabe gewählt: Regel (neu) anlegen – auch bei übernommener Konfiguration, damit eine fehlende
+    // Regel repariert wird; dann gelten deren Quelladressen. Nicht gewählt: vorhandene Regel nur angleichen.
+    if WizardIsTaskSelected('firewall') and (NetParam <> '') then
       Args := Args + ' -Firewall ' + NetParam
     else if WizardIsTaskSelected('firewall') then
-      Args := Args + ' -OpenNetwork';
+      Args := Args + ' -OpenNetwork'
+    else if KeepConfig then
+      Args := Args + ' -KeepFirewall';
     PostError := RunTask(ExpandConstant('{app}\task.ps1'), Args);
   end;
   if PostError = '' then begin

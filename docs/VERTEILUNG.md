@@ -15,7 +15,7 @@ Gruppenrichtlinie, Intune, PDQ, SCCM oder PowerShell-Remoting.
 | `/LOGDAYS=90` | Audit-Protokoll aufbewahren in Tagen, 0 = unbegrenzt | 90 |
 | `/NETWORK=192.168.1.0/24` | nur dieses Netz (oder diese IP) zulassen; Firewall-Regel dann auch nur dafür | alle Quelladressen |
 | `/USER=DOMÄNE\name` | Konto, bei dessen Anmeldung der Agent startet | wer installiert; als SYSTEM: das angemeldete Konto |
-| `/MERGETASKS="!firewall"` | Windows-Firewall nicht öffnen | Firewall wird geöffnet (private und Domänennetze) |
+| `/MERGETASKS="!firewall"` | Windows-Firewall nicht öffnen | Firewall wird geöffnet (alle Netzwerkprofile); bei einem Update wird eine fehlende Regel wiederhergestellt |
 | `/MERGETASKS="desktop"` | Desktop-Verknüpfung anlegen | keine |
 | `/DIR="D:\Tools\remotelyOxygen"` | anderer Programmordner | `C:\Program Files\remotelyOxygen` |
 | `/LOG="C:\Temp\oxygen-setup.log"` | Protokoll der Installation | keins |

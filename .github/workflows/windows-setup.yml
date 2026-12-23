@@ -178,6 +178,15 @@ jobs:
           $ra = (Get-NetFirewallRule -DisplayName remotelyOxygen | Get-NetFirewallAddressFilter).RemoteAddress
           if ($ra -notcontains 'Any') { throw "Firewall nicht für alle Quelladressen geöffnet: $ra" }
           if (!(Get-ScheduledTask -TaskName remotelyOxygen -ErrorAction SilentlyContinue)) { throw 'Geplante Aufgabe fehlt nach Firewall-Installation' }
+          $fwr = Get-NetFirewallRule -DisplayName remotelyOxygen
+          if ($fwr.Profile -ne 'Any') { throw "Firewall-Regel gilt nicht für alle Profile: $($fwr.Profile)" }
+          if (($fwr | Get-NetFirewallPortFilter).LocalPort -ne '24445') { throw 'Firewall-Regel mit falschem Port' }
+          # Update mit übernommener Konfiguration repariert eine fehlende Regel (Fehler bis 0.5.0)
+          Get-NetFirewallRule -DisplayName remotelyOxygen | Remove-NetFirewallRule
+          $p = Start-Process dist/remotelyOxygen-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CONFIG=keep /MERGETASKS=firewall /LOG=`"$env:RUNNER_TEMP\fw2.log`"" -PassThru -Wait
+          if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\fw2.log" -Tail 40; throw "Update mit Firewall: Code $($p.ExitCode)" }
+          $fwr = Get-NetFirewallRule -DisplayName remotelyOxygen -ErrorAction SilentlyContinue
+          if (!$fwr -or $fwr.Profile -ne 'Any') { throw 'Update hat die fehlende Firewall-Regel nicht wiederhergestellt' }
           $proc = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
           Start-Sleep 2
           if ($proc.ExitCode -or (Test-Path "$app\oxygen-agent.exe") -or !(Test-Path $cfg)) { throw 'Fehler beim Entfernen' }

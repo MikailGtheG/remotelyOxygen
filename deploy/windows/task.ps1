@@ -10,7 +10,7 @@
 
   Register richtet den Startdienst und zwei interaktive Aufgaben ein. Datenordner nur für SYSTEM, Administratoren und den Benutzer,
   geplante Aufgabe "remotelyOxygen" (bei Anmeldung, höchste Rechte, Neustart bei Absturz – das Update-System
-  startet über genau diese Aufgabe neu) und auf Wunsch eine Firewall-Regel für private und Domänennetze.
+  startet über genau diese Aufgabe neu) und auf Wunsch eine Firewall-Regel für alle Netzwerkprofile.
 #>
 param(
     [Parameter(Mandatory)][ValidateSet('Stop', 'Prepare', 'Register', 'Remove', 'ConsoleUser', 'VddInstall', 'VddRemove')][string]$Action,
@@ -151,14 +151,35 @@ switch ($Action) {
     'Register' {
         if (-not (Test-Path -LiteralPath $Bin -PathType Leaf)) { throw "Programmdatei fehlt: $Bin" }
         Protect-Data
-        if (-not $KeepFirewall) { Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule }
         # Eigene Variable: $Firewall hat eine Prüfregel (nur Netzadressen), die PowerShell bei jeder Zuweisung
         # erneut anwendet – 'Any' direkt zuzuweisen, ließe das Skript abbrechen.
-        $remote = $Firewall
-        if ($OpenNetwork) { $remote = 'Any' }
-        if ($remote -and -not $KeepFirewall) {
+        $remote = @()
+        if ($Firewall) { $remote = @($Firewall) }
+        elseif ($OpenNetwork) {
+            # Bei übernommener Konfiguration gilt deren Freigabeliste ("allow"), sonst alle Quelladressen
+            $remote = @('Any')
+            $cfgFile = Join-Path $Data 'config.json'
+            if (Test-Path -LiteralPath $cfgFile -PathType Leaf) {
+                $allow = @((Get-Content -LiteralPath $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json).allow) |
+                    Where-Object { $_ -is [string] -and $_ -match '^[0-9A-Fa-f.:/]{1,64}$' }
+                if ($allow.Count -gt 0) { $remote = $allow }
+            }
+        }
+        $existing = @(Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)
+        if ($KeepFirewall -and $existing.Count -gt 0) {
+            # Regel behalten, aber an Port, Programm und alle Netzwerkprofile angleichen (ältere Versionen
+            # erlaubten nur Domäne/Privat – in als „Öffentlich“ eingestuften Netzen blieb der Port zu)
+            $existing | Set-NetFirewallRule -Profile Any -Enabled True
+            $existing | Get-NetFirewallPortFilter | Set-NetFirewallPortFilter -Protocol TCP -LocalPort $Port
+            $existing | Get-NetFirewallApplicationFilter | Set-NetFirewallApplicationFilter -Program $Bin
+        } elseif ($remote.Count -gt 0) {
+            $existing | Remove-NetFirewallRule
+            # Alle Profile: Netze ohne Gateway, neue Adapter und viele Industrie-/VM-Netze stuft Windows als
+            # „Öffentlich“ ein. Schutz bieten die Quelladressen, TLS und die Windows-Anmeldung mit Sperre.
             New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPort $Port -Program $Bin `
-                -RemoteAddress $remote -Action Allow -Profile Domain, Private | Out-Null
+                -RemoteAddress $remote -Action Allow -Profile Any | Out-Null
+        } elseif (-not $KeepFirewall) {
+            $existing | Remove-NetFirewallRule
         }
 
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 `

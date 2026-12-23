@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.5.1",
+  "channel": "stable",
+  "published": "2026-12-23T15:10:06Z",
+  "rollout": 100,
+  "notes": "remotelyOxygen 0.5.1 – Remotedesktop, Anmelden mit dem eigenen Konto, Firewall-Korrektur\n\nFernsteuerung\n- Arbeitet jemand per Remotedesktop, folgt die Fernsteuerung dem Bildschirm, den der Bediener tatsächlich sieht, statt den leeren Anmeldebildschirm der Konsole zu zeigen.\n- Nach der Windows-Anmeldung übernimmt der Agent des Benutzers nahtlos: Der Browser bleibt angemeldet, danach stehen sofort alle Funktionen bereit.\n- Anmelde-, Sperrbildschirm und UAC-Abfrage: Admins mit Windows-Konto können sich mit dem eigenen Kennwort anmelden bzw. bestätigen. Das Kennwort wird vorher geprüft (kein Fehlversuch am Rechner, Sperre nach Fehlversuchen), nur in ein fokussiertes Kennwortfeld getippt und weder gespeichert noch protokolliert.\n- Dateitransfer: Doppelklick öffnet Ordner bzw. überträgt Dateien.\n\nInstaller – behoben\n- Die Firewall-Regel galt nur für die Profile „Domäne“ und „Privat“. In Netzen, die Windows als „Öffentlich“ einstuft (ohne Gateway, neue Adapter, viele VM- und Industrienetze), blieb der Port zu. Die Regel gilt jetzt für alle Profile; die Quelladressen bleiben wie konfiguriert.\n- Bei einem Update mit übernommener Konfiguration wurde die Firewall nie angefasst – eine fehlende Regel (z. B. nach dem abgebrochenen Setup 0.4.0) blieb für immer weg. Die Firewall-Aufgabe ist jetzt auch beim Update wählbar und stellt die Regel mit den Quelladressen aus der Konfiguration wieder her; ohne die Aufgabe wird eine vorhandene Regel an Port, Programm und Profile angeglichen.\n- Die Windows-CI prüft Profil, Port und die Reparatur beim Update.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "42bb536eeb5576d01ed7e37d02d2193ad7e78ee173c6d4b6061f9a68694c0b4c",
+      "size": 9543828
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "b2900d29cab4a4388a282d4258fcbb23824cfba3979a28baf71bb907a945499e",
+      "size": 9044116
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "2683b30e57613bd40a3e1d2ddc1a9b57602ac56c9c3e127442a4b8223d2a18ba",
+      "size": 10530304
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "8fa4517245058a05b02415a424092dc4cc3a1deca784b06dc27b7cd33a270fbb",
+      "size": 9804288
+    }
+  }
+}
