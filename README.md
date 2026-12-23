@@ -86,7 +86,7 @@ Laufwerke des eigenen PCs im Dateitransfer (Ersatz für das RA-ActiveX-Steuerele
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Port 2000
 ```
 
-Der Agent läuft im Kontext des angemeldeten Benutzers. Sperrbildschirm und UAC-Dialoge sind erst mit dem Windows-Dienst aus Phase 2b bedienbar.
+Der Agent läuft im Kontext des angemeldeten Benutzers. Anmeldebildschirm, Sperrbildschirm und UAC-Dialoge bedient er über den Windows-Dienst.
 
 ### Linux
 
