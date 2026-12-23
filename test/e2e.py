@@ -152,6 +152,26 @@ def main():
             lm = page.evaluate("async () => (await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('Lokal')).getFileHandle('lokal-a.txt')).getFile()).lastModified")
             check(abs(os.path.getmtime(os.path.join(work, "lokal-a.txt")) * 1000 - lm) < 2, "Änderungszeit übernommen")
 
+            # Maus: Doppelklick öffnet Ordner und „..“, Ziehen kopiert – auch bei vorher nicht markierten Zeilen
+            row(R, "Unterordner").dblclick()
+            row(R, "innen.txt").wait_for(timeout=4000)
+            check(page.input_value(f"{R} .pn-path").endswith("/Unterordner"), "Doppelklick öffnet Ordner (Remote)")
+            row(R, "..").dblclick()
+            row(R, "lokal-a.txt").wait_for(timeout=4000)
+            check(True, "Doppelklick auf „..“ geht zurück")
+            row(L, "Unterordner").dblclick()
+            row(L, "innen.txt").wait_for(timeout=4000)
+            check(True, "Doppelklick öffnet Ordner (Lokal)")
+            row(L, "innen.txt").drag_to(page.locator(f"{R} .pn-list"))
+            page.wait_for_selector("dialog[open] >> button.primary", timeout=4000); ok()
+            row(R, "innen.txt").wait_for(timeout=4000)
+            check(open(os.path.join(work, "innen.txt")).read() == "innen", "Ziehen mit der Maus kopiert")
+            os.remove(os.path.join(work, "innen.txt"))
+            page.click(f"{R} .pn-b[title^='Aktualisieren']")
+            row(R, "innen.txt").wait_for(state="detached", timeout=4000)
+            row(L, "..").dblclick()
+            row(L, "lokal-a.txt").wait_for(timeout=4000)
+
             # Konflikt: Überspringen
             pick(L, "lokal-a.txt"); page.keyboard.press("F5"); ok()
             page.wait_for_selector("dialog.conflict")

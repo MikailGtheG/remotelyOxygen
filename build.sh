@@ -33,5 +33,6 @@ if [ "${SKIP_E2E:-0}" != "1" ]; then
   go build -tags oxyfake -o /tmp/oxy-test ./cmd/oxygen-agent
   OXY_BIN=/tmp/oxy-test python3 -I test/e2e.py
   python3 -I test/prompt.py
+  python3 -I test/handover.py
 fi
 echo "fertig: dist/"

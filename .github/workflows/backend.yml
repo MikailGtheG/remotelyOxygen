@@ -25,6 +25,7 @@ jobs:
           python3 -m pip install playwright
           python3 -I test/login_start.py
           python3 -I test/prompt.py
+          python3 -I test/handover.py
           gofmt -d .
           GOOS=windows GOARCH=arm64 go vet ./...
           # Der Browser fragt den lokalen Helfer auch ohne Kopplung ab.

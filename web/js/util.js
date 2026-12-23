@@ -2,7 +2,8 @@
 
 import { icon } from './icons.js';
 
-export const state = { me: null, info: null };
+// offline: Die Fernsteuerung wartet gerade auf den Agenten
+export const state = { me: null, info: null, offline: false };
 
 export class AuthError extends Error {}
 

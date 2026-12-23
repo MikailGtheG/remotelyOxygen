@@ -185,29 +185,40 @@ function login(user, password) {
   });
 }
 
-// Nach der Windows-Anmeldung löst der Agent des Benutzers den vom Anmeldebildschirm ab. Mit dem Kennwort im
-// Arbeitsspeicher meldet sich die Oberfläche dort selbst wieder an.
+// Der Agent hat gewechselt (Windows-Anmeldung oder -Abmeldung): Funktionen und Menü anpassen. Die offene Ansicht
+// bleibt stehen, solange der neue Agent sie anbietet.
+export async function refreshMe() {
+  const was = !!state.me.features.signin;
+  const [me, info] = await Promise.all([api('/api/me'), api('/api/sys/info')]);
+  Object.assign(state.me, me); // dasselbe Objekt: offene Ansichten halten einen Verweis darauf
+  state.info = info;
+  if (was === !!me.features.signin) return;
+  buildNav();
+  if (me.features.signin) stopChat(); else if (!me.features.legacy) startChat();
+  const item = NAV.flatMap((i) => i.children || [i]).find((i) => i.id === shown);
+  if (!item || !allowed(item)) { route(); return; }
+  history.replaceState(null, '', '/#/' + shown); // Neuladen und Menü führen zur gezeigten Ansicht
+  markNav(shown);
+}
+
+// Normalerweise gibt der Agent am Anmeldebildschirm die Sitzung weiter. Geht sie doch verloren (Neustart, Abmeldung bei
+// Windows), meldet sich die Oberfläche mit dem Kennwort im Arbeitsspeicher selbst wieder an.
 let resuming = false;
 async function resumeAfterSignIn() {
   if (resuming) return;
   const c = credential.current();
   if (!c) {
-    showLogin('Am Rechner hat sich jemand bei Windows angemeldet. Bitte melden Sie sich hier erneut an, dann stehen alle Funktionen bereit.');
+    showLogin('Die Verbindung wurde durch die Windows-Anmeldung unterbrochen. Bitte melden Sie sich hier erneut an.');
     return;
   }
   resuming = true;
-  stopMini();
-  toast('Windows-Anmeldung läuft – die Verbindung wird gleich fortgesetzt');
   try {
-    for (const end = Date.now() + 180000; Date.now() < end; await new Promise((r) => setTimeout(r, 2500))) {
+    for (const end = Date.now() + 180000; Date.now() < end; await new Promise((r) => setTimeout(r, 1000))) {
       let r;
       try { r = await login(c.user, c.password); } catch (_) { continue; } // Agent startet noch
       if (r.status >= 500) continue;
       if (!r.ok) break;
-      const me = await api('/api/me').catch(() => null);
-      if (!me) continue;
-      await start();
-      credential.keep(c.user, c.password);
+      try { await refreshMe(); } catch (_) { continue; }
       return;
     }
     showLogin('Der Agent des Windows-Kontos ist noch nicht erreichbar. Bitte melden Sie sich hier erneut an.');
@@ -262,6 +273,7 @@ async function refreshMini() {
 
 // ------------------------------------------------------------------ Navigation
 
+let shown = ''; // gezeigte Ansicht, kann von der Adresse abweichen (z. B. am Anmeldebildschirm)
 function route() {
   const name = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0];
   const home = state.me.features.guest || state.me.features.legacy || state.me.features.signin ? 'remote' : 'dashboard';
@@ -269,14 +281,8 @@ function route() {
   const item = NAV.flatMap((i) => (i.children ? i.children : [i])).find((i) => i.id === view);
   if (!item || !allowed(item)) view = item ? home : view;
   if (state.me.features.guest) view = 'remote';
-  for (const a of document.querySelectorAll('#nav a[data-view]')) {
-    const act = a.dataset.view === view;
-    a.classList.toggle('active', act);
-    if (act) {
-      for (const g of document.querySelectorAll('#nav .nav-group.open')) if (!g.contains(a)) g.classList.remove('open');
-      a.closest('.nav-group')?.classList.add('open');
-    }
-  }
+  shown = view;
+  markNav(view);
   if (cleanup) { cleanup(); cleanup = null; }
   const main = $('main');
   main.replaceChildren();
@@ -287,14 +293,35 @@ function route() {
   }
 }
 
-export function handleError(e) {
-  if (e instanceof AuthError && state.me && state.me.features.signin) {
-    resumeAfterSignIn();
-    return;
+function markNav(view) {
+  for (const a of document.querySelectorAll('#nav a[data-view]')) {
+    const act = a.dataset.view === view;
+    a.classList.toggle('active', act);
+    if (act) {
+      for (const g of document.querySelectorAll('#nav .nav-group.open')) if (!g.contains(a)) g.classList.remove('open');
+      a.closest('.nav-group')?.classList.add('open');
+    }
   }
+}
+
+export function handleError(e) {
   if (resuming) return; // Unterbrechung während der Übergabe ist normal
-  if (e instanceof AuthError) { showLogin('Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.'); return; }
+  if (e instanceof AuthError) { signedOut(); return; }
+  if (state.offline && e instanceof TypeError) return; // die Fernsteuerung zeigt die Unterbrechung bereits
   toast(e.message || String(e), true);
+}
+// Sitzung weg: abgelaufen, oder der Agent hat gewechselt? Nur im zweiten Fall geht es von selbst weiter.
+let checking = false;
+async function signedOut() {
+  if (checking || !state.me) return;
+  checking = true;
+  try {
+    const was = !!state.me.features.signin;
+    const m = await api('/auth/methods').catch(() => null);
+    if (!state.me) return;
+    if (was || m && m.signin) { resumeAfterSignIn(); return; }
+    showLogin('Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.');
+  } finally { checking = false; }
 }
 // Nur echte Eingaben halten die Sitzung offen (Maus, Tastatur, auch in Fernsteuerung und Terminal).
 // Abfragen im Hintergrund zählen bewusst nicht; höchstens eine Meldung alle 60 Sekunden.

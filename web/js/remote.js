@@ -1,5 +1,5 @@
-import { h, wsUrl, toast, state, api } from './util.js';
-import { handleError } from './app.js';
+import { h, wsUrl, toast, state, api, AuthError } from './util.js';
+import { handleError, refreshMe } from './app.js';
 import { icon } from './icons.js';
 import { chatPanel, watchUnread } from './chat.js';
 import * as credential from './credential.js';
@@ -40,20 +40,19 @@ export function remoteView(main, me, { monitor = false } = {}) {
   // Monitorauswahl: -1 = alle Monitore; sonst Nummer in der Liste des Agenten (Hauptbildschirm zuerst)
   let monitors = [], mon = -1;
   const area = () => (mon >= 0 && monitors[mon] ? monitors[mon] : screens);
-  let ws = null, alive = true, wsOk = false, secure = false, noDisplay = false;
+  let ws = null, alive = true, wsOk = false, secure = false, why = '', away = false, noDisplay = false;
   let tool = null; // null = Fernsteuerung, 'pen' = Whiteboard, 'laser' = Laserpointer
 
   // ---------------- Grundgerüst
   const dot = h('span', { class: 'dot', title: 'Verbindung wird aufgebaut' });
   const img = h('img', { class: 'screen', alt: 'Bildschirm von ' + host, tabindex: '0', draggable: 'false' });
   const ink = h('canvas', { class: 'ink' }); // sofortige Vorschau eigener Striche, bis der Agent sie im Bild zeigt
-  const frame = h('div', { class: 'frame' }, img, ink);
+  const still = h('canvas', { class: 'still hidden', 'aria-hidden': 'true' }); // letztes Bild während einer Unterbrechung
+  const frame = h('div', { class: 'frame' }, img, still, ink);
   const stage = h('div', { class: 'stage' }, frame);
   const secureBar = h('div', { class: 'securebar hidden' }, icon('security'),
-    admin ? 'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind erst danach wieder möglich.'
-      : 'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind hier nur Administratoren erlaubt.');
-  const signInBar = me.features.signin ? h('div', { class: 'securebar' }, icon('info'),
-    'Windows-Anmeldebildschirm. Alle weiteren Funktionen stehen nach der Anmeldung am Rechner bereit.') : null;
+    h('span'));
+  const infoBar = h('div', { class: 'securebar hidden' }, icon('info'), h('span'));
   const nodisp = h('div', { class: 'nodisplay hidden', role: 'status' }, icon('remote'),
     h('b', {}, 'Keine aktive Anzeige'),
     h('span', {}, 'Windows stellt gerade keinen Bildschirm bereit (kein Monitor angeschlossen oder Anzeige aus). Die Verbindung wird automatisch wieder aufgenommen.'));
@@ -406,10 +405,10 @@ export function remoteView(main, me, { monitor = false } = {}) {
     legendMenu, h('span', { class: 'sepv' }),
     lensBtn, lensLvl, monMenu, scaleMenu,
     admin && !me.features.legacy ? h('span', { class: 'sepv' }) : null, ...(admin && !me.features.legacy ? [penBtn, laserBtn, drawExtras] : []),
-    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor && !me.features.legacy && !me.features.signin ? clipMenu : null,
-    h('span', { class: 'sepv' }), monitor || me.features.legacy || me.features.signin ? null : chatBtn, optMenu, fullBtn, closeBtn);
+    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor && !me.features.legacy ? clipMenu : null,
+    h('span', { class: 'sepv' }), monitor || me.features.legacy ? null : chatBtn, optMenu, fullBtn, closeBtn);
   const hotzone = h('div', { class: 'hotzone', 'aria-hidden': 'true' }); // im Vollbild: Leiste erscheint am oberen Rand
-  const root = h('div', { class: 'remote' }, bar, secureBar, signInBar, h('div', { class: 'rbody' }, stage, side), hotzone);
+  const root = h('div', { class: 'remote' }, bar, secureBar, infoBar, h('div', { class: 'rbody' }, stage, side), hotzone);
   main.append(root);
   document.addEventListener('click', closeMenus);
 
@@ -491,12 +490,79 @@ export function remoteView(main, me, { monitor = false } = {}) {
   };
   steps[0].classList.add('done'); // Seite ist über HTTPS geladen
 
+  // ---------------- Unterbrechung und Windows-Anmeldung: letztes Bild stehen lassen und sagen, worauf gewartet wird
+  let waiting = '', lostAt = 0, lostTimer = 0, seenSignIn = !!me.features.signin;
+  const waitTitle = h('span'), waitText = h('p', { class: 'muted' });
+  const waitSteps = h('ul', { class: 'steps' },
+    h('li', { class: 'done' }, h('span', { class: 'ck' }, '✓'), 'Bei Windows angemeldet'),
+    h('li', {}, h('span', { class: 'ck' }, '✓'), 'Desktop laden'),
+    h('li', {}, h('span', { class: 'ck' }, '✓'), 'Fernsteuerung fortsetzen'));
+  const waitBox = h('div', { class: 'connect hidden' }, h('div', { class: 'box', role: 'status' },
+    h('div', { class: 'box-h' }, h('img', { src: '/img/logo-32.png', alt: '' }), 'remotelyOxygen'),
+    h('div', { class: 'box-b' }, h('div', { class: 'title' }, waitTitle, h('b', {}, host)), h('div', { class: 'spin' }), h('div', {}, waitSteps, waitText))));
+  stage.append(waitBox);
+  // kind: 'logon' = Windows lädt den Desktop, 'lost' = Rechner antwortet nicht, '' = verbunden
+  function wait(kind) {
+    if (kind === waiting) return;
+    if (!waiting && img.naturalWidth) {
+      still.width = img.naturalWidth; still.height = img.naturalHeight;
+      try { still.getContext('2d').drawImage(img, 0, 0); still.classList.remove('hidden'); } catch (_) { /* kein Bild */ }
+    }
+    waiting = kind;
+    waitBox.classList.toggle('hidden', !kind);
+    waitSteps.classList.toggle('hidden', kind !== 'logon');
+    waitTitle.textContent = kind === 'logon' ? 'Windows-Anmeldung' : 'Verbindung unterbrochen';
+    waitText.textContent = kind === 'lost' ? 'Der Rechner antwortet gerade nicht. Die Fernsteuerung geht weiter, sobald er wieder erreichbar ist.' : '';
+    if (kind) showOffer(null);
+  }
+  function lost() {
+    wsOk = false;
+    if (!lostAt) lostAt = Date.now();
+    state.offline = true;
+    if (prompt) showOffer(null);
+    if (waiting === 'logon') waitSteps.children[1].classList.add('done'); // Port wird übergeben
+    else if (!lostTimer) lostTimer = setTimeout(() => wait('lost'), 1200); // kurze Aussetzer nicht zeigen
+  }
+  async function back() {
+    clearTimeout(lostTimer); lostTimer = 0;
+    state.offline = false;
+    if (!lostAt) return;
+    lostAt = 0;
+    startStream();
+    try { await refreshMe(); } catch (e) { handleError(e); }
+    if (!alive) return;
+    applyMe();
+    if (seenSignIn && !me.features.signin) toast('Bei Windows angemeldet. Alle Funktionen stehen bereit.');
+    seenSignIn = !!me.features.signin;
+  }
+  function applyMe() {
+    clipMenu.classList.toggle('hidden', !!me.features.signin);
+    chatBtn.classList.toggle('hidden', !!me.features.signin);
+    if (me.features.signin && chatClose) toggleChat(false);
+    showBars();
+  }
+  const WHY = {
+    gone: 'Windows zeigt einen gesicherten Bildschirm, den der Dienst „remotelyOxygen“ gerade nicht bereitstellt. Das dauert sonst nur wenige Sekunden.',
+    other: 'Am Rechner arbeitet ein anderes Windows-Konto. Dessen Bildschirm wird nicht übertragen.',
+    guest: 'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind hier nur Administratoren erlaubt.',
+    '': 'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind erst danach wieder möglich.',
+  };
+  function showBars() {
+    secureBar.classList.toggle('hidden', !secure);
+    secureBar.lastChild.textContent = WHY[why] || WHY[''];
+    const info = secure ? '' : away ? 'Die Windows-Sitzung ist gerade nicht am Rechner geöffnet, zum Beispiel wegen Remotedesktop. Mit der Anmeldung hier holen Sie sie zurück; eine Remotedesktop-Verbindung wird dabei getrennt.'
+      : me.features.signin ? 'Windows-Anmeldebildschirm. Alle weiteren Funktionen stehen nach der Anmeldung am Rechner bereit.' : '';
+    infoBar.lastChild.textContent = info;
+    infoBar.classList.toggle('hidden', !info);
+  }
+  applyMe();
+
   // ---------------- Bild & Status
   function setStatus() {
     const live = img.naturalWidth > 0 && !noDisplay;
     dot.className = 'dot ' + (live && (wsOk || !admin) ? 'ok' : 'warn');
     dot.title = noDisplay ? 'Keine aktive Anzeige' : live ? (admin ? (wsOk ? 'Verbunden' : 'Eingabe getrennt – verbinde neu') : 'Verbunden (nur ansehen)') : 'Warte auf Bild';
-    secureBar.classList.toggle('hidden', !secure);
+    showBars();
     nodisp.classList.toggle('hidden', !noDisplay);
     frame.classList.toggle('hidden', noDisplay);
     if (img.naturalWidth !== natW || img.naturalHeight !== natH) { natW = img.naturalWidth; natH = img.naturalHeight; layout(); }
@@ -509,11 +575,12 @@ export function remoteView(main, me, { monitor = false } = {}) {
     const size = lastReq === 'full' ? '&scale=100' : '&width=' + lastReq.split('x')[0] + '&height=' + lastReq.split('x')[1];
     img.src = '/api/remote/stream?fps=' + cfg.fps + size + '&q=' + q[0] + (mon >= 0 ? '&mon=' + mon : '') + '&r=' + Math.random();
   }
-  img.addEventListener('load', () => { done(2); if (noDisplay) { noDisplay = false; setStatus(); } });
+  img.addEventListener('load', () => { done(2); if (!lostAt) { still.classList.add('hidden'); if (waiting) wait(''); } if (noDisplay) { noDisplay = false; setStatus(); } });
   // Stream weg: Anzeige fehlt (503) oder Netz unterbrochen – nachfragen und in Ruhe neu verbinden
   img.addEventListener('error', async () => {
     if (!alive) return;
     try {
+      if (lostAt) return; // der Rechner ist weg: weiter, sobald die Eingabeverbindung wieder steht
       const m = await api('/api/me');
       noDisplay = !!(m.features && m.features.displayAvailable === false);
       if (m.features && m.features.screens) screens = m.features.screens;
@@ -531,17 +598,33 @@ export function remoteView(main, me, { monitor = false } = {}) {
   }
   function connectWs() {
     ws = new WebSocket(wsUrl('/api/remote/input' + (admin ? '' : '?view=1')));
-    ws.onopen = () => { wsOk = true; done(1); if (mon >= 0) wsSend({ t: 'mon', i: mon }); };
+    ws.onopen = () => { wsOk = true; back(); done(1); if (mon >= 0) wsSend({ t: 'mon', i: mon }); };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
       if (m.t === 'hi' && m.screens) { screens = m.screens; setMonitors(m.monitors || []); layout(); }
       if (m.t === 'mons' && Array.isArray(m.list)) setMonitors(m.list);
       if (m.t === 'peers' && Array.isArray(m.list)) showPeers(m.list);
-      if (m.t === 'secure') { if (m.on && !secure) wsSend({ t: 'rel' }); secure = !!m.on; setStatus(); }
+      if (m.t === 'screens' && m.screens) { screens = m.screens; setMonitors(m.monitors || []); layout(); }
+      if (m.t === 'secure') {
+        if (m.on && !secure) wsSend({ t: 'rel' });
+        secure = !!m.on; why = m.why || ''; away = !!m.away;
+        if (m.phase === 'logon') wait('logon');
+        else if (waiting === 'logon' && !lostAt) { wait(''); still.classList.add('hidden'); }
+        setStatus();
+      }
       if (m.t === 'cred') showOffer(m.prompt);
       if (m.t === 'err') toast(m.s, true);
     };
-    ws.onclose = () => { wsOk = false; if (prompt) showOffer(null); if (alive) setTimeout(() => alive && connectWs(), 1500); };
+    ws.onclose = () => {
+      if (!alive) return;
+      lost();
+      setTimeout(async () => {
+        if (!alive) return;
+        // Ein abgelehnter WebSocket verrät den Grund nicht: Sitzung weg oder Rechner nicht erreichbar?
+        try { await api('/api/me'); } catch (e) { if (e instanceof AuthError) handleError(e); }
+        if (alive) connectWs();
+      }, waiting === 'logon' ? 300 : 1000);
+    };
   }
 
   // ---------------- Lupe
@@ -738,6 +821,8 @@ export function remoteView(main, me, { monitor = false } = {}) {
     stopUnread();
     if (chatClose) chatClose();
     clearInterval(statTimer);
+    clearTimeout(lostTimer);
+    state.offline = false;
     clearTimeout(hideTimer);
     clearTimeout(layout.pending);
     cancelAnimationFrame(lensRaf);
