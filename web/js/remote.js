@@ -49,7 +49,9 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const frame = h('div', { class: 'frame' }, img, ink);
   const stage = h('div', { class: 'stage' }, frame);
   const secureBar = h('div', { class: 'securebar hidden' }, icon('security'),
-    'Sperrbildschirm oder Benutzerkontensteuerung aktiv – Eingaben sind erst mit dem Windows-Dienst (Phase 2b) möglich.');
+    'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind erst danach wieder möglich.');
+  const signInBar = me.features.signin ? h('div', { class: 'securebar' }, icon('info'),
+    'Windows-Anmeldebildschirm. Nach der Anmeldung am Rechner melden Sie sich hier einmal neu an, dann stehen alle Funktionen bereit.') : null;
   const nodisp = h('div', { class: 'nodisplay hidden', role: 'status' }, icon('remote'),
     h('b', {}, 'Keine aktive Anzeige'),
     h('span', {}, 'Windows stellt gerade keinen Bildschirm bereit (kein Monitor angeschlossen oder Anzeige aus). Die Verbindung wird automatisch wieder aufgenommen.'));
@@ -363,10 +365,10 @@ export function remoteView(main, me, { monitor = false } = {}) {
     legendMenu, h('span', { class: 'sepv' }),
     lensBtn, lensLvl, monMenu, scaleMenu,
     admin && !me.features.legacy ? h('span', { class: 'sepv' }) : null, ...(admin && !me.features.legacy ? [penBtn, laserBtn, drawExtras] : []),
-    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor && !me.features.legacy ? clipMenu : null,
-    h('span', { class: 'sepv' }), monitor || me.features.legacy ? null : chatBtn, optMenu, fullBtn, closeBtn);
+    h('span', { class: 'sepv' }), cadBtn, keysMenu, me.role === 'admin' && !monitor && !me.features.legacy && !me.features.signin ? clipMenu : null,
+    h('span', { class: 'sepv' }), monitor || me.features.legacy || me.features.signin ? null : chatBtn, optMenu, fullBtn, closeBtn);
   const hotzone = h('div', { class: 'hotzone', 'aria-hidden': 'true' }); // im Vollbild: Leiste erscheint am oberen Rand
-  const root = h('div', { class: 'remote' }, bar, secureBar, h('div', { class: 'rbody' }, stage, side), hotzone);
+  const root = h('div', { class: 'remote' }, bar, secureBar, signInBar, h('div', { class: 'rbody' }, stage, side), hotzone);
   main.append(root);
   document.addEventListener('click', closeMenus);
 

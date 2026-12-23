@@ -408,6 +408,9 @@ func (d *winDesktop) SecureAttention() error {
 	if procSendSAS.Find() != nil {
 		return errors.New("Strg+Alt+Entf wird auf diesem System nicht unterstützt (sas.dll fehlt)")
 	}
+	if SignIn {
+		return sasAsService()
+	}
 	procSendSAS.Call(1) // AsUser = TRUE
 	return nil
 }
@@ -415,6 +418,9 @@ func (d *winDesktop) SecureAttention() error {
 // InputDesktopSecure: Auf Sperrbildschirm, Anmeldemaske und UAC-Dialog ist der Eingabe-Desktop
 // "Winlogon" statt "Default". Aus der Benutzersitzung lässt er sich dann meist gar nicht öffnen.
 func (d *winDesktop) InputDesktopSecure() bool {
+	if SignIn { // wir laufen selbst auf diesem Desktop
+		return false
+	}
 	h, _, _ := procOpenInputDesktop.Call(0, 0, 0x0001) // DESKTOP_READOBJECTS
 	if h == 0 {
 		return true

@@ -46,6 +46,8 @@ const (
 type PasswordLogin func(account, password string) (name string, sids []string, err error)
 
 type Options struct {
+	// SignIn: Agent läuft als SYSTEM am Anmeldebildschirm und bietet nur die Fernsteuerung (signInPaths)
+	SignIn   bool
 	Cfg      *config.Config
 	Version  string
 	Desktop  desktop.Desktop // nil = Fernsteuerung nicht verfügbar
@@ -123,8 +125,10 @@ func New(o Options) *Server {
 	s.pf.Audit = func(a string, d map[string]string) { s.o.Audit.Write(a, "", "", d) }
 	s.alerts = alerts.New(s.alertProbe())
 	s.applyConfig()
-	go s.alerts.Run(make(chan struct{}))
-	go s.autoPriority()
+	if !o.SignIn {
+		go s.alerts.Run(make(chan struct{}))
+		go s.autoPriority()
+	}
 	return s
 }
 
@@ -147,7 +151,9 @@ func (s *Server) applyConfig() {
 	s.allowMu.Lock()
 	s.allow = allow
 	s.allowMu.Unlock()
-	s.pf.Apply(pf)
+	if !s.o.SignIn { // keine Weiterleitungen mit SYSTEM-Rechten
+		s.pf.Apply(pf)
+	}
 	s.alerts.Apply(al)
 	if lo != nil {
 		s.lim.SetLimits(lo.MaxFailures, time.Duration(lo.WindowMinutes)*time.Minute)
@@ -268,6 +274,35 @@ func (s *Server) secure(h http.Handler) http.Handler {
 		hd.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/auth/") {
 			hd.Set("Cache-Control", "no-store")
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// signInPaths: Am Anmeldebildschirm läuft der Agent als SYSTEM. Er bietet dort nur, was auch Tastatur und
+// Bildschirm vor Ort bieten. Dateien, Terminal, Verwaltung und Einstellungen gibt es erst im Agenten des
+// angemeldeten Benutzers. Alles, was hier nicht steht, ist gesperrt – auch künftige Routen.
+var signInPaths = map[string]bool{
+	"/auth/logout": true, "/api/activity": true, "/api/me": true, "/api/sys/info": true, "/api/sys/load": true,
+	"/api/remote/stream": true, "/api/remote/input": true, "/api/remote/modes": true, "/api/remote/mode": true,
+	"/api/remote/virtual": true, "/api/remote/annotation": true, "/api/remote/client": true,
+}
+
+// signInPublic: Routen ohne Sitzung, die am Anmeldebildschirm erreichbar bleiben.
+var signInPublic = map[string]bool{
+	"/auth/methods": true, "/auth/login": true, "/auth/oidc/start": true, "/auth/oidc/callback": true,
+}
+
+func (s *Server) signInGate(h http.Handler) http.Handler {
+	if !s.o.SignIn {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		dynamic := strings.HasPrefix(p, "/api") || strings.HasPrefix(p, "/auth") || strings.HasPrefix(p, "/updates")
+		if dynamic && !signInPaths[p] && !signInPublic[p] {
+			http.Error(w, "Erst nach der Windows-Anmeldung verfügbar", http.StatusServiceUnavailable)
+			return
 		}
 		h.ServeHTTP(w, r)
 	})
@@ -399,7 +434,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/remote/input", s.require(view, s.handleInput))
 	// alles andere unter /api/ ist unbekannt (nicht an den Dateiserver weiterreichen)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	return recoverer(s.secure(mux))
+	return recoverer(s.secure(s.signInGate(mux)))
 }
 
 // Grenzen für dauerhafte Verbindungen: höchstens slotsPerSession je Sitzung, und Nicht-Admins

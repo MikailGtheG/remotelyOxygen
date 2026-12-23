@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -38,6 +39,16 @@ var runAgent = func(srv *http.Server, ln net.Listener, _ *web.Server) {
 
 var runHelper func()
 
+// Anmeldebildschirm (Windows, siehe signin_windows.go)
+var (
+	listenWait    time.Duration // so lange auf einen belegten Port warten
+	signInDir     string        // Protokollordner des Agenten am Anmeldebildschirm
+	prepareSignIn = func(data, state string) error { return errors.New("gibt es nur unter Windows") }
+)
+
+// exitPortBusy meldet dem Dienst: Ein anderer Agent bedient den Port bereits.
+const exitPortBusy = 4
+
 func main() {
 	if runHelper != nil && len(os.Args) == 2 && os.Args[1] == "-helper" {
 		runHelper()
@@ -62,6 +73,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "Version anzeigen")
 	vddInstall := flag.String("vdd-install", "", "Setup: virtuellen Monitor aus dieser INF installieren (deaktiviert), beenden")
 	vddRemove := flag.Bool("vdd-remove", false, "Setup: virtuellen Monitor entfernen, beenden")
+	signIn := flag.String("signin", "", "nur für den Startdienst: Fernsteuerung am Anmeldebildschirm, eigener Ordner für Protokolle")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("oxygen-agent", version)
@@ -71,14 +83,25 @@ func main() {
 		os.Exit(vddSetup(*vddInstall, *vddRemove))
 	}
 	// Nach einem Update: Startversuche zählen, bei wiederholtem Scheitern alte Version zurückholen
-	update.Boot(*dataDir, version, "")
+	if *signIn == "" {
+		update.Boot(*dataDir, version, "")
+	} else if err := prepareSignIn(*dataDir, *signIn); err != nil {
+		fmt.Fprintln(os.Stderr, "Anmeldebildschirm:", err)
+		os.Exit(1)
+	}
 
 	cfg, err := config.Load(*dataDir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Konfiguration:", err)
 		os.Exit(1)
 	}
-	logPath := filepath.Join(cfg.Dir, "agent.log")
+	// Als SYSTEM nie in den Datenordner schreiben: Der Benutzer hat dort Schreibrechte und könnte
+	// SYSTEM über Verknüpfungen fremde Dateien ändern lassen.
+	stateDir := cfg.Dir
+	if *signIn != "" {
+		stateDir = *signIn
+	}
+	logPath := filepath.Join(stateDir, "agent.log")
 	// Log klein halten: über 10 MB wird es beim Start zu agent.log.1 (ein älterer Stand wird ersetzt)
 	if st, err := os.Stat(logPath); err == nil && st.Size() > 10<<20 {
 		_ = os.Rename(logPath, logPath+".1")
@@ -97,9 +120,12 @@ func main() {
 		fmt.Println("Zertifikat SHA-256:", fp)
 		return
 	}
-	al, err := audit.Open(filepath.Join(cfg.Dir, "audit.log"))
+	al, err := audit.Open(filepath.Join(stateDir, "audit.log"))
 	if err != nil {
 		log.Fatalf("Audit-Log: %v", err)
+	}
+	if *signIn == "" && signInDir != "" {
+		al.Include(filepath.Join(signInDir, "audit.log"))
 	}
 
 	if cfg.AuditKeepDays > 0 {
@@ -112,10 +138,13 @@ func main() {
 			}
 		}()
 	}
-	upd, err := update.New(cfg.Dir, version, cfg.Update)
+	var upd *update.Updater
+	if *signIn == "" { // Updates installiert nur der Agent des Benutzers
+		upd, err = update.New(cfg.Dir, version, cfg.Update)
+	}
 	if err != nil {
 		log.Printf("Updates deaktiviert: %v", err)
-	} else {
+	} else if upd != nil {
 		upd.Audit = func(a string, d map[string]string) { al.Write(a, "", "", d) }
 		if strings.HasSuffix(version, "-dev") {
 			log.Printf("Entwicklungsversion: automatische Updates aus")
@@ -124,7 +153,7 @@ func main() {
 		}
 	}
 
-	opts := web.Options{Cfg: cfg, Version: version, Audit: al, Updater: upd}
+	opts := web.Options{Cfg: cfg, Version: version, Audit: al, Updater: upd, SignIn: *signIn != ""}
 	if d, err := desktop.New(); err == nil {
 		opts.Desktop = d
 	} else {
@@ -136,7 +165,7 @@ func main() {
 	if cfg.OIDC != nil {
 		opts.OIDC = auth.NewOIDC(*cfg.OIDC, oidcHTTPClient())
 	}
-	attachVirtual(&opts, *dataDir)
+	attachVirtual(&opts, stateDir)
 	testHooks(&opts) // nur im Test-Build (Tag oxyfake) belegt
 	if opts.Password == nil && opts.OIDC == nil {
 		log.Fatal("Keine Anmeldemethode aktiv: unter Linux \"oidc\" in config.json eintragen")
@@ -171,10 +200,22 @@ func main() {
 		},
 	}
 	ln, err := net.Listen("tcp", cfg.Listen)
+	// Bei der Anmeldung löst dieser Agent den vom Anmeldebildschirm ab. Kurz warten, bis der Port frei ist.
+	for end := time.Now().Add(listenWait); err != nil && time.Now().Before(end); {
+		time.Sleep(250 * time.Millisecond)
+		ln, err = net.Listen("tcp", cfg.Listen)
+	}
 	if err != nil {
+		if *signIn != "" { // Port gehört dem Agenten eines Benutzers (z. B. Remotedesktop), der Dienst versucht es später
+			log.Printf("Anmeldebildschirm: Port %s belegt", cfg.Listen)
+			os.Exit(exitPortBusy)
+		}
 		log.Fatalf("Port %s: %v", cfg.Listen, err)
 	}
 	log.Printf("remotelyOxygen %s auf https://%s – Zertifikat SHA-256 %s", version, cfg.Listen, fp)
+	if *signIn != "" {
+		log.Fatal(srv.ServeTLS(ln, "", ""))
+	}
 	if attachLocalChat != nil {
 		attachLocalChat(ws)
 	}

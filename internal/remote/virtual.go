@@ -55,7 +55,11 @@ func (rm *Remote) SetVirtualCtl(c VirtualCtl, stateFile string) {
 		}
 	}
 	if st := c.Query(); st.Enabled && v.reason == "" {
-		v.reason = "always" // von außen (z. B. vor dem Update) eingeschaltet: nicht eigenmächtig abschalten
+		v.reason = "always"
+		if headless(rm.d) { // am Anmeldebildschirm mangels Monitor eingeschaltet
+			v.reason = "auto"
+		}
+		// sonst von außen (z. B. vor dem Update) eingeschaltet: nicht eigenmächtig abschalten
 	}
 	if v.reason == "session" { // Agent wurde während einer Sitzung beendet
 		v.armLocked(rm)

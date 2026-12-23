@@ -60,7 +60,7 @@ type env struct {
 	cfg   *config.Config
 }
 
-func newEnv(t *testing.T, oidc *auth.OIDC) *env {
+func newEnv(t *testing.T, oidc *auth.OIDC, change ...func(*Options)) *env {
 	t.Helper()
 	cfg, err := config.Load(t.TempDir())
 	if err != nil {
@@ -70,7 +70,7 @@ func newEnv(t *testing.T, oidc *auth.OIDC) *env {
 		{Group: "oxy-admins", Role: "admin"}}
 	buf := &bytes.Buffer{}
 	users := map[string][2]string{"admin": {"richtig-123", adminSID}, "gast": {"gast-123", viewSID}, "fremd": {"fremd-123", "S-1-5-32-545"}}
-	srv := New(Options{
+	opts := Options{
 		Cfg: cfg, Version: "test", Desktop: stubDesktop{}, Audit: audit.New(buf), OIDC: oidc,
 		UI: fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>UI</title>")}},
 		Password: func(a, p string) (string, []string, error) {
@@ -79,7 +79,11 @@ func newEnv(t *testing.T, oidc *auth.OIDC) *env {
 			}
 			return "", nil, errors.New("falsch")
 		},
-	})
+	}
+	for _, f := range change {
+		f(&opts)
+	}
+	srv := New(opts)
 	ts := httptest.NewTLSServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return &env{ts: ts, srv: srv, audit: buf, cfg: cfg}

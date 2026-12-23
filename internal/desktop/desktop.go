@@ -24,6 +24,9 @@ type Moder interface {
 	RestoreMode() error
 }
 
+// SignIn: Prozess läuft als SYSTEM auf dem Desktop des Anmeldebildschirms (vor dem ersten Zugriff setzen).
+var SignIn bool
+
 // Monitor: ein Bildschirm innerhalb des aufgenommenen virtuellen Desktops (X/Y relativ zu dessen linker oberer Ecke).
 type Monitor struct {
 	Name    string `json:"name"`

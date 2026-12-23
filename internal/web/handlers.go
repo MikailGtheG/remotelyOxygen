@@ -180,7 +180,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 		feat["guest"] = true
 		feat["control"] = sess.GuestControl
 	}
-	if sess.Role == config.RoleAdmin {
+	if s.o.SignIn {
+		feat["signin"] = true
+	} else if sess.Role == config.RoleAdmin {
 		feat["files"] = true
 		feat["procs"] = true
 		feat["shells"] = term.Shells()
@@ -246,7 +248,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, sess *auth
 func (s *Server) notifyRemote(sess *auth.Session) {
 	on := false
 	s.o.Cfg.Read(func(c *config.Config) { on = c.Remote != nil && c.Remote.NotifyUser })
-	if !on || s.admin == nil {
+	if !on || s.admin == nil || s.o.SignIn { // am Anmeldebildschirm ist niemand, dem eine Meldung gälte
 		return
 	}
 	s.notifyMu.Lock()

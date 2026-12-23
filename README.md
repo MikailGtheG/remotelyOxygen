@@ -71,7 +71,7 @@ Was das Setup einrichtet:
 |---|---|
 | Programm | `C:\Program Files\remotelyOxygen\oxygen-agent.exe` |
 | Daten | `C:\ProgramData\remotelyOxygen` (Konfiguration, Zertifikat, Audit-Log) – nur SYSTEM, Administratoren und der installierende Benutzer, gesetzt bevor der Schlüssel entsteht |
-| Start | Automatischer Dienst `remotelyOxygen` ab Systemstart. Er aktiviert die interaktiven Aufgaben für Agent und integrierten Helfer. HTTPS und Fernsteuerung stehen ab Anmeldung des eingerichteten Windows-Kontos bereit. Der Helfer läuft im Benutzerkontext. Die bisherige Agentenaufgabe bleibt für Updates erhalten. |
+| Start | Automatischer Dienst `remotelyOxygen` ab Systemstart. Er aktiviert die interaktiven Aufgaben für Agent und integrierten Helfer. Ist niemand angemeldet, ist der Anmeldebildschirm per HTTPS fernsteuerbar. Alle weiteren Funktionen stehen ab Anmeldung des eingerichteten Windows-Kontos bereit. Der Helfer läuft im Benutzerkontext. Die bisherige Agentenaufgabe bleibt für Updates erhalten. |
 | Firewall | nur auf Wunsch, nur für den Port, nur für `oxygen-agent.exe`, private und Domänennetze, alle Quelladressen |
 
 **Port oder Netz ändern:** Setup erneut starten und „neu festlegen“ wählen. Der laufende Agent wird beendet, Zertifikat und Anmelderegeln bleiben, danach startet er neu. „Beibehalten“ aktualisiert nur das Programm. Mit „Nur das Uploadlimit aufheben“ bleiben alle anderen Einstellungen erhalten.

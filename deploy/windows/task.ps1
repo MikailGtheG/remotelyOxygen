@@ -181,6 +181,15 @@ switch ($Action) {
         } else {
             Set-Service -Name $task -StartupType Automatic
         }
+        # Agent am Anmeldebildschirm: Pfade für den Dienst und ein Protokollordner, den nur SYSTEM und Administratoren lesen
+        $params = "HKLM:\SYSTEM\CurrentControlSet\Services\$task\Parameters"
+        New-Item -Path $params -Force | Out-Null
+        Set-ItemProperty -Path $params -Name Agent -Value $Bin
+        Set-ItemProperty -Path $params -Name Data -Value $Data
+        $state = Join-Path (Split-Path $serviceExe) 'data'
+        New-Item -ItemType Directory -Force -Path $state | Out-Null
+        & icacls $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+        if ($LASTEXITCODE) { throw "Rechte für $state konnten nicht gesetzt werden" }
         # Agent und Helfer beenden sich, wenn der Dienst steht. Nach einem Absturz startet Windows ihn neu.
         & "$env:SystemRoot\System32\sc.exe" failure $task reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Null
         if ($LASTEXITCODE) { throw 'Neustartverhalten des Startdienstes konnte nicht gesetzt werden' }

@@ -45,6 +45,19 @@ style-src-attr 'none'; img-src 'self' blob: data:; connect-src 'self'; frame-anc
 
 Einzige Lockerung: `style-src-elem 'unsafe-inline'`, weil xterm.js zur Laufzeit `<style>`-Elemente für Farben und Zellgrößen anlegt. Skripte sind davon nicht betroffen. Die Oberfläche erzeugt kein HTML aus Daten, deshalb gibt es keinen Weg, fremde Styles einzuschleusen.
 
+## Anmeldebildschirm (0.5)
+
+Ist niemand an der Konsole angemeldet, startet der Dienst den Agenten als SYSTEM auf dem Desktop des Anmeldebildschirms. Anders gibt Windows Bild und Eingabe dort nicht frei. Das ist immer aktiv.
+
+| Thema | Umsetzung |
+|---|---|
+| Umfang | nur Fernsteuerung (Bild, Eingabe, Auflösung, virtueller Monitor). Alle übrigen Routen antworten mit 503, auch für Admins. Es gilt eine Positivliste (`signInPaths`), neue Routen sind also zunächst gesperrt. |
+| Zugang | dieselbe Anmeldung, Drosselung, IP-Filter und Rollen wie sonst. Für den Desktop ist danach zusätzlich die Windows-Anmeldung nötig. |
+| Programmdatei | der Dienst startet nur Programme unter `Program Files`. Bei einem anderen Installationsordner bleibt der Anmeldebildschirm unerreichbar, das Setup weist darauf hin. |
+| Dateien | SYSTEM liest Konfiguration und Zertifikat nur. Protokolle liegen in `Program Files\remotelyOxygen Service\data`, lesbar für SYSTEM und Administratoren. Das Journal des Agenten zeigt sie mit an. |
+| Übergabe | bei jeder Windows-Anmeldung endet der SYSTEM-Agent, der Agent des Benutzers übernimmt den Port. Web-Sitzungen werden nicht übertragen, eine neue Anmeldung ist nötig. |
+| Strg+Alt+Entf | die Richtlinie `SoftwareSASGeneration` wird nur für den Augenblick gesetzt und danach auf den vorigen Wert gebracht. |
+
 ## Verwaltungsfunktionen (Phase 2)
 
 | Thema | Umsetzung |
@@ -67,7 +80,7 @@ Jede ändernde Aktion steht im Audit-Log; Passwörter werden nie protokolliert. 
 ## Bekannte Grenzen
 
 - Terminal und Dateiverwaltung laufen mit den Rechten des Agent-Prozesses. In Phase 1 sind das die Rechte des Benutzers, unter dem der Agent läuft, und deshalb nur mit Rolle `admin` erreichbar. Ab Phase 2 läuft der Agent als SYSTEM, dann werden Terminal und Dateien mit dem Token des angemeldeten Windows-Kontos ausgeführt.
-- Ohne Dienst (Phase 1) keine Bedienung von Sperrbildschirm, Anmeldemaske und UAC.
+- Sperrbildschirm und UAC-Dialoge einer laufenden Sitzung lassen sich nicht bedienen. Den Anmeldebildschirm deckt der folgende Abschnitt ab.
 - Linux: Anmeldung in Phase 1 nur über OIDC. Lokale Linux-Konten (PAM) folgen in Phase 3.
 
 ### Sitzungsende und Belastungsgrenzen
@@ -82,7 +95,7 @@ Der Agent begrenzt Terminal-, Bild- und Eingabeverbindungen zusammen auf 16, dav
 |---|---|
 | Whiteboard, Laser, fremde Mauszeiger | nur über die bereits geprüfte Eingabeverbindung oder `POST` mit Origin und CSRF; Verbindungen „nur ansehen“ können nicht zeichnen. Koordinaten 0–10000, höchstens 512 Punkte je Strich und 256 Striche, Nachricht höchstens 1 MB. Farben und Markierungen verschwinden mit der Sitzung. |
 | Bildschirmauflösung | nur Admins, nur Modi aus Windows' eigener Liste (geprüft mit `CDS_TEST` vor dem Umschalten), nie in die Registry geschrieben; automatische Rückstellung, wenn die letzte Fernsteuerung endet. Jede Änderung im Audit-Log (`remote.mode`). |
-| Hinweis vor Ort | Solange Bild oder Eingabe verbunden sind, zeigt Windows unten rechts einen Hinweis mit den Kontonamen. Er ist nicht abschaltbar und lässt sich nicht schließen. |
+| Hinweis vor Ort | Solange Bild oder Eingabe verbunden sind, zeigt Windows oben mittig einen Hinweis mit den Kontonamen. Über × lässt er sich bis zum nächsten Teilnehmerwechsel ausblenden, das Symbol im Infobereich zeigt den Zugriff weiter an. Am Anmeldebildschirm erscheint kein Hinweis, der Zugriff steht im Protokoll. |
 
 ## Monitore, virtueller Monitor, Helfer, Windows XP (0.4)
 

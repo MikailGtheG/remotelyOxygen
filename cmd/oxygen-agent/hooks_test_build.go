@@ -19,6 +19,7 @@ import (
 
 // OXY_TEST_USERS="admin:passwort:S-1-5-32-544;gast:passwort:S-1-5-21-9"
 func testHooks(o *web.Options) {
+	o.SignIn = o.SignIn || os.Getenv("OXY_TEST_SIGNIN") == "1" // Oberfläche des Anmeldebildschirms prüfen
 	spec := os.Getenv("OXY_TEST_USERS")
 	if spec == "" {
 		return

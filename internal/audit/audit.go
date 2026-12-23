@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,33 @@ type Log struct {
 
 // Open hängt an die Datei an (0600) und lädt die letzten Einträge für die Anzeige.
 func Open(path string) (*Log, error) {
+	l := &Log{ring: tail(path)}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	l.w, l.path = f, path
+	return l, nil
+}
+
+// Include nimmt die letzten Einträge einer weiteren Protokolldatei in die Anzeige auf (nur lesend).
+// So erscheinen Zugriffe am Anmeldebildschirm im selben Journal.
+func (l *Log) Include(path string) {
+	more := tail(path)
+	if l == nil || len(more) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ring = append(l.ring, more...)
+	sort.SliceStable(l.ring, func(i, j int) bool { return l.ring[i].Time.Before(l.ring[j].Time) })
+	if len(l.ring) > ringSize {
+		l.ring = l.ring[len(l.ring)-ringSize:]
+	}
+}
+
+// tail liest die letzten Einträge einer Protokolldatei.
+func tail(path string) []Event {
 	l := &Log{}
 	if f, err := os.Open(path); err == nil {
 		if st, err := f.Stat(); err == nil && st.Size() > 0 {
@@ -52,12 +80,7 @@ func Open(path string) (*Log, error) {
 		}
 		f.Close()
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	l.w, l.path = f, path
-	return l, nil
+	return l.ring
 }
 
 // Prune entfernt Einträge, die älter als days Tage sind (Einstellung „Protokollierung“).
