@@ -95,7 +95,7 @@ type mappedTex struct {
 type dxgiOutput struct {
 	device, context, dupl, staging *dxObj
 	rect                           image.Rectangle // im virtuellen Desktop, Bildschirmkoordinaten
-	have, asked                    bool // have: DXGI hat mindestens ein echtes Bild geliefert
+	have, asked                    bool            // have: DXGI hat mindestens ein echtes Bild geliefert
 }
 
 type dxgiCapture struct {
