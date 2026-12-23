@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.5.3",
+  "channel": "stable",
+  "published": "2026-12-23T16:57:27Z",
+  "rollout": 100,
+  "notes": "# remotelyOxygen 0.5.3\n\n- Windows nimmt den Bildschirm über DXGI Desktop Duplication auf, sonst wie bisher über GDI.\n- Aufnahme und Kodierung laufen parallel.\n- Übertragen werden nur die geänderten Bereiche.\n- Unter „Optionen“ umschaltbar: Aufnahme (Automatisch/GDI) und Übertragung (nur Änderungen/ganze Bilder).",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "1bb1fd2c37e1fa674d29995cb2d132af90a8ee409b4e64b1e865679a85b9773a",
+      "size": 9699476
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "e1448dbab0a141e11a5a15c023fc21a7a3324b6831898d93073589facd914fd6",
+      "size": 9240724
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "f83267040b2e5c33f1cf47a5badd5993b03202162b17a8cd2237942cabd2af3c",
+      "size": 10629120
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "c43aa46cdb6849327e9abdeedb7ec7fd02111ac497168e45b5e5305e8739d342",
+      "size": 9898496
+    }
+  }
+}
