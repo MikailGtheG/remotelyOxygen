@@ -82,11 +82,11 @@ func (o *comObj) str(i int) string {
 
 // Positionen in den Methodentabellen
 const (
-	uiaRoot, uiaFocused, uiaControlView                      = 5, 8, 18
-	elSetFocus, elFindAll, elPID, elType, elName             = 3, 6, 20, 21, 23
-	elEnabled, elID, elPassword, elOffscreen, elRect         = 28, 29, 35, 38, 43
-	arrLen, arrGet                                           = 3, 4
-	treeDescendants                                  uintptr = 4
+	uiaRoot, uiaFocused, uiaControlView                               = 5, 8, 18
+	elSetFocus, elFindAll, elPID, elType, elName                      = 3, 6, 20, 21, 23
+	elFocus, elEnabled, elID, elPassword, elOffscreen, elRect         = 26, 28, 29, 35, 38, 43
+	arrLen, arrGet                                                    = 3, 4
+	treeDescendants                                           uintptr = 4
 )
 
 var errNoElement = errors.New("UI-Automatisierung: kein Element")
@@ -149,8 +149,11 @@ func (s *uiSession) read(o *comObj, names map[int]string) uiElement {
 	}
 	var r [4]int32
 	_ = o.call(elRect, uintptr(unsafe.Pointer(&r)))
+	enabled, off, focus := o.num(elEnabled) != 0, o.num(elOffscreen) != 0, o.num(elFocus) != 0
+	area := r[2] > r[0] && r[3] > r[1]
 	return uiElement{name: o.str(elName), id: o.str(elID), kind: o.num(elType), password: o.num(elPassword) != 0,
-		usable:  o.num(elEnabled) != 0 && o.num(elOffscreen) == 0 && r[2] > r[0] && r[3] > r[1],
+		usable:  enabled && area && (!off || focus),
+		state:   fmt.Sprintf("aktiv=%v verdeckt=%v fokus=%v %v", enabled, off, focus, r),
 		process: names[pid], x: int(r[0]+r[2]) / 2, y: int(r[1]+r[3]) / 2}
 }
 

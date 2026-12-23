@@ -67,14 +67,15 @@ func noteLine(s string) {
 
 // notePrompt hält fest, was die UI-Automatisierung sieht: Programme, Arten und Zahl der Elemente, keine Namen.
 func notePrompt(list []uiElement) {
-	n, pw := map[string]int{}, 0
+	n, pw, state := map[string]int{}, 0, ""
 	for _, e := range list {
 		n[fmt.Sprintf("%s:%d", e.process, e.kind)]++
 		if e.password {
 			pw++
+			state += " [" + e.state + "]"
 		}
 	}
-	noteLine(fmt.Sprintf("Anmeldemaske: %d Elemente, %d Kennwortfelder, %v", len(list), pw, n))
+	noteLine(fmt.Sprintf("Anmeldemaske: %d Elemente, %d Kennwortfelder%s, %v", len(list), pw, state, n))
 }
 
 func (d *winDesktop) CredentialFill(account, password string) error {

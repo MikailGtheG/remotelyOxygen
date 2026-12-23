@@ -53,6 +53,8 @@ func TestSignInScreen(t *testing.T) {
 	}
 	ws := c.input()
 	ws.keys(t, "{CAD}")
+	time.Sleep(4 * time.Second)
+	show(t, "nach Strg+Alt+Entf", c.frame())
 	ws.wait(t, "password", true, 20*time.Second)
 	show(t, "Kennwortabfrage", c.frame())
 	c.confirm(pass)
