@@ -14,12 +14,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
 	"github.com/MikailGtheG/remotelyOxygen/internal/web"
 )
 
 // OXY_TEST_USERS="admin:passwort:S-1-5-32-544;gast:passwort:S-1-5-21-9"
 func testHooks(o *web.Options) {
 	o.SignIn = o.SignIn || os.Getenv("OXY_TEST_SIGNIN") == "1" // Oberfläche des Anmeldebildschirms prüfen
+	if k := os.Getenv("OXY_TEST_PROMPT"); k != "" {
+		if d, ok := o.Desktop.(interface {
+			SetPrompt(desktop.CredentialPrompt)
+		}); ok {
+			d.SetPrompt(desktop.CredentialPrompt{Kind: k, Ready: k == "password"})
+		}
+	}
 	spec := os.Getenv("OXY_TEST_USERS")
 	if spec == "" {
 		return
@@ -33,7 +41,7 @@ func testHooks(o *web.Options) {
 	}
 	o.Password = func(account, pw string) (string, []string, error) {
 		if u, ok := users[account]; ok && u[0] == pw {
-			return `TEST\` + account, []string{u[1]}, nil
+			return `TEST\` + strings.TrimPrefix(account, `TEST\`), []string{u[1]}, nil
 		}
 		return "", nil, errors.New("falsch")
 	}

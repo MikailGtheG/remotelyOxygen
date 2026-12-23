@@ -24,6 +24,7 @@ type FakeDesktop struct {
 	Events  []string
 	typed   strings.Builder
 	secure  atomic.Bool
+	prompt  CredentialPrompt
 	orig    Mode // Auflösung vor der ersten Änderung
 }
 
@@ -210,3 +211,33 @@ func (f *FakeDesktop) Snapshot() []string {
 
 // SetSecure simuliert Sperrbildschirm/UAC (Tests).
 func (f *FakeDesktop) SetSecure(on bool) { f.secure.Store(on) }
+
+// SetPrompt simuliert eine Kennwortabfrage auf dem gesicherten Desktop (Tests).
+func (f *FakeDesktop) SetPrompt(p CredentialPrompt) {
+	f.mu.Lock()
+	f.prompt = p
+	f.mu.Unlock()
+}
+
+func (f *FakeDesktop) SecureActive() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.secure.Load() || f.prompt.Kind != ""
+}
+
+func (f *FakeDesktop) CredentialPrompt(string) (CredentialPrompt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.prompt, nil
+}
+
+func (f *FakeDesktop) CredentialFill(account, password string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.prompt.Kind != "password" {
+		return ErrNoPrompt
+	}
+	f.log("signin %s", account)
+	f.prompt = CredentialPrompt{}
+	return nil
+}

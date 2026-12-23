@@ -2,6 +2,7 @@ import { h, wsUrl, toast, state, api } from './util.js';
 import { handleError } from './app.js';
 import { icon } from './icons.js';
 import { chatPanel, watchUnread } from './chat.js';
+import * as credential from './credential.js';
 import { helperStatus, reportClient } from './fm/helper.js';
 
 // Bildqualität: JPEG-Qualität und Anteil der angezeigten Größe, die übertragen wird
@@ -49,13 +50,53 @@ export function remoteView(main, me, { monitor = false } = {}) {
   const frame = h('div', { class: 'frame' }, img, ink);
   const stage = h('div', { class: 'stage' }, frame);
   const secureBar = h('div', { class: 'securebar hidden' }, icon('security'),
-    'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind erst danach wieder möglich.');
+    admin ? 'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind erst danach wieder möglich.'
+      : 'Sperrbildschirm oder Benutzerkontensteuerung aktiv. Eingaben sind hier nur Administratoren erlaubt.');
   const signInBar = me.features.signin ? h('div', { class: 'securebar' }, icon('info'),
-    'Windows-Anmeldebildschirm. Nach der Anmeldung am Rechner melden Sie sich hier einmal neu an, dann stehen alle Funktionen bereit.') : null;
+    'Windows-Anmeldebildschirm. Alle weiteren Funktionen stehen nach der Anmeldung am Rechner bereit.') : null;
   const nodisp = h('div', { class: 'nodisplay hidden', role: 'status' }, icon('remote'),
     h('b', {}, 'Keine aktive Anzeige'),
     h('span', {}, 'Windows stellt gerade keinen Bildschirm bereit (kein Monitor angeschlossen oder Anzeige aus). Die Verbindung wird automatisch wieder aufgenommen.'));
   stage.append(nodisp);
+
+  // Anmeldeangebot (wie RA): Zeigt Windows eine Kennwortabfrage, mit dem eigenen Konto anmelden
+  const offer = h('form', { class: 'offer hidden', 'aria-label': 'Am Rechner anmelden' });
+  stage.append(offer);
+  let prompt = null;
+  function hideOffer() {
+    const had = offer.contains(document.activeElement);
+    offer.classList.add('hidden');
+    offer.replaceChildren();
+    if (had) img.focus();
+  }
+  function showOffer(p) {
+    prompt = p;
+    if (!p || !p.kind || (p.kind === 'password' && !p.ready)) { hideOffer(); return; }
+    const later = h('button', { type: 'button', onclick: hideOffer }, p.kind === 'pin' ? 'Schließen' : 'Nicht jetzt');
+    if (p.kind === 'pin') {
+      offer.replaceChildren(icon('info'), h('p', {}, 'Windows fragt nach der PIN. Für die Anmeldung als ', h('b', {}, me.name), ' unter „Anmeldeoptionen“ das Kennwort wählen.'), later);
+      offer.classList.remove('hidden');
+      return;
+    }
+    const field = credential.current() ? null : h('input', { type: 'password', required: true, autocomplete: 'off', placeholder: 'Kennwort', 'aria-label': 'Kennwort von ' + me.name });
+    const go = h('button', { type: 'submit', class: 'primary' }, p.uac ? 'Bestätigen' : 'Anmelden');
+    offer.onsubmit = async (e) => {
+      e.preventDefault();
+      go.disabled = true;
+      releaseKeys();
+      try {
+        await api('/api/remote/signin', { method: 'POST', json: { password: field ? field.value : credential.current().password } });
+        hideOffer();
+      } catch (err) {
+        go.disabled = false;
+        if (field) { field.value = ''; field.focus(); }
+        handleError(err);
+      }
+    };
+    offer.replaceChildren(icon('security'),
+      h('p', {}, p.uac ? 'Windows-Abfrage als ' : 'Am Rechner als ', h('b', {}, me.name), p.uac ? ' bestätigen?' : ' anmelden?'), ...(field ? [field] : []), go, later);
+    offer.classList.remove('hidden');
+  }
 
   const lensBtn = tbtn('lens', 'Lupe (L)', () => setLens(cfg.lens ? 0 : 2));
   const lensLvl = h('select', { class: 'hidden', title: 'Vergrößerung', onchange: () => setLens(Number(lensLvl.value)) },
@@ -497,9 +538,10 @@ export function remoteView(main, me, { monitor = false } = {}) {
       if (m.t === 'mons' && Array.isArray(m.list)) setMonitors(m.list);
       if (m.t === 'peers' && Array.isArray(m.list)) showPeers(m.list);
       if (m.t === 'secure') { if (m.on && !secure) wsSend({ t: 'rel' }); secure = !!m.on; setStatus(); }
+      if (m.t === 'cred') showOffer(m.prompt);
       if (m.t === 'err') toast(m.s, true);
     };
-    ws.onclose = () => { wsOk = false; if (alive) setTimeout(() => alive && connectWs(), 1500); };
+    ws.onclose = () => { wsOk = false; if (prompt) showOffer(null); if (alive) setTimeout(() => alive && connectWs(), 1500); };
   }
 
   // ---------------- Lupe

@@ -646,3 +646,9 @@ code.fp { word-break: break-all; }
 #browser-check .login-card { padding: 24px; }
 @supports selector(:has(a)) { #browser-check:not(.show) { display: none; } }
 @media (scripting: none) { #browser-check:not(.show) { display: flex; } }
+
+/* Anmeldeangebot in der Fernsteuerung: schwebt unten über dem Bild, solange Windows ein Kennwort verlangt */
+.offer { position: absolute; bottom: var(--s4); left: 0; right: 0; margin: 0 auto; width: fit-content; z-index: 24; max-width: calc(100% - 2 * var(--s4)); display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2);
+  padding: var(--s3) var(--s4); background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow-l); font-size: 14px; }
+.offer p { margin: 0 var(--s2) 0 0; }
+.offer input { width: 200px; }

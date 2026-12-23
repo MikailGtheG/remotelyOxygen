@@ -179,7 +179,10 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 
 	done := make(chan struct{})
 	defer close(done)
-	go rm.watchSecure(ws, done)
+	go rm.watchSecure(ws, details, done)
+	if v.Account != "" && !viewOnly {
+		go rm.watchPrompt(ws, v.Account, done)
+	}
 	go rm.watchPeers(ws, viewer, details, done)
 
 	mon := -1 // betrachteter Monitor (Nachricht "mon"), Eingaben werden darauf umgerechnet
@@ -224,6 +227,9 @@ func (rm *Remote) Input(ws *wsock.Conn, viewOnly bool, viewer string, v Viewer, 
 		}
 		if !rm.Available() {
 			return
+		}
+		if !details && m.T != "rel" && rm.secureActive() { // Gäste bestätigen keine UAC-Abfragen
+			continue
 		}
 		if m.T == "rel" {
 			release()
@@ -315,8 +321,9 @@ func (rm *Remote) watchPeers(ws *wsock.Conn, viewer string, details bool, done <
 	}
 }
 
-func (rm *Remote) watchSecure(ws *wsock.Conn, done <-chan struct{}) {
-	last := rm.d.InputDesktopSecure()
+func (rm *Remote) watchSecure(ws *wsock.Conn, admin bool, done <-chan struct{}) {
+	blocked := func() bool { return rm.d.InputDesktopSecure() || !admin && rm.secureActive() }
+	last := blocked()
 	_ = ws.WriteText(fmt.Sprintf(`{"t":"secure","on":%v}`, last))
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
@@ -325,7 +332,7 @@ func (rm *Remote) watchSecure(ws *wsock.Conn, done <-chan struct{}) {
 		case <-done:
 			return
 		case <-t.C:
-			if now := rm.d.InputDesktopSecure(); now != last {
+			if now := blocked(); now != last {
 				last = now
 				if ws.WriteText(fmt.Sprintf(`{"t":"secure","on":%v}`, now)) != nil {
 					return

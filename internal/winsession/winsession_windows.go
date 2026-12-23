@@ -14,13 +14,17 @@ import (
 )
 
 var (
-	kernel32         = syscall.NewLazyDLL("kernel32.dll")
-	advapi32         = syscall.NewLazyDLL("advapi32.dll")
-	wtsapi32         = syscall.NewLazyDLL("wtsapi32.dll")
-	procConsole      = kernel32.NewProc("WTSGetActiveConsoleSessionId")
-	procUserToken    = wtsapi32.NewProc("WTSQueryUserToken")
-	procDuplicate    = advapi32.NewProc("DuplicateTokenEx")
-	procSetTokenInfo = advapi32.NewProc("SetTokenInformation")
+	kernel32           = syscall.NewLazyDLL("kernel32.dll")
+	advapi32           = syscall.NewLazyDLL("advapi32.dll")
+	wtsapi32           = syscall.NewLazyDLL("wtsapi32.dll")
+	procConsole        = kernel32.NewProc("WTSGetActiveConsoleSessionId")
+	procUserToken      = wtsapi32.NewProc("WTSQueryUserToken")
+	procDuplicate      = advapi32.NewProc("DuplicateTokenEx")
+	procProcessSession = kernel32.NewProc("ProcessIdToSessionId")
+	netapi32           = syscall.NewLazyDLL("netapi32.dll")
+	procNetUserGetInfo = netapi32.NewProc("NetUserGetInfo")
+	procNetFree        = netapi32.NewProc("NetApiBufferFree")
+	procSetTokenInfo   = advapi32.NewProc("SetTokenInformation")
 )
 
 const (
@@ -43,6 +47,67 @@ func AtSignIn() bool {
 		return false
 	}
 	return errors.Is(err, errorNoToken)
+}
+
+// Current: Sitzung dieses Prozesses.
+func Current() uint32 {
+	var id uint32
+	_, _, _ = procProcessSession.Call(uintptr(os.Getpid()), uintptr(unsafe.Pointer(&id)))
+	return id
+}
+
+// OnConsole: Dieser Prozess läuft in der Konsolensitzung.
+func OnConsole() bool {
+	id, _, _ := procConsole.Call()
+	return uint32(id) != noSession && uint32(id) == Current()
+}
+
+// ConsoleUser: an der Konsole angemeldetes Konto (DOMÄNE\name), leer wenn niemand. Braucht SYSTEM-Rechte.
+func ConsoleUser() string {
+	id, _, _ := procConsole.Call()
+	if uint32(id) == noSession {
+		return ""
+	}
+	var tok syscall.Token
+	if r, _, _ := procUserToken.Call(id, uintptr(unsafe.Pointer(&tok))); r == 0 {
+		return ""
+	}
+	defer tok.Close()
+	u, err := tok.GetTokenUser()
+	if err != nil {
+		return ""
+	}
+	name, dom, _, err := u.User.Sid.LookupAccount("")
+	if err != nil {
+		return ""
+	}
+	return dom + `\` + name
+}
+
+// FullName: vollständiger Name eines lokalen Kontos, wie ihn der Anmeldebildschirm zeigt.
+func FullName(account string) string {
+	dom, user, ok := strings.Cut(account, `\`)
+	host, _ := os.Hostname()
+	if !ok || !strings.EqualFold(dom, host) {
+		return ""
+	}
+	name, err := syscall.UTF16PtrFromString(user)
+	if err != nil {
+		return ""
+	}
+	var info *struct{ name, comment, userComment, fullName *uint16 } // USER_INFO_10
+	if r, _, _ := procNetUserGetInfo.Call(0, uintptr(unsafe.Pointer(name)), 10, uintptr(unsafe.Pointer(&info))); r != 0 || info == nil {
+		return ""
+	}
+	defer procNetFree.Call(uintptr(unsafe.Pointer(info)))
+	if info.fullName == nil {
+		return ""
+	}
+	n := 0
+	for p := unsafe.Pointer(info.fullName); n < 256 && *(*uint16)(p) != 0; p = unsafe.Add(p, 2) {
+		n++
+	}
+	return syscall.UTF16ToString(unsafe.Slice(info.fullName, n))
 }
 
 // IsSystem: Läuft dieser Prozess als SYSTEM (S-1-5-18)?
@@ -70,8 +135,8 @@ func Trusted(exe string) bool {
 	return strings.HasPrefix(strings.ToLower(filepath.Clean(exe)), strings.ToLower(filepath.Clean(root))+`\`)
 }
 
-// StartAtSignIn startet exe als SYSTEM in der Konsolensitzung auf dem Desktop des Anmeldebildschirms.
-func StartAtSignIn(exe string, args ...string) (syscall.Handle, error) {
+// StartSecure startet exe als SYSTEM in der Konsolensitzung auf dem gesicherten Desktop.
+func StartSecure(exe string, args ...string) (syscall.Handle, error) {
 	if !Trusted(exe) {
 		return 0, fmt.Errorf("%s liegt nicht unter „Program Files“", exe)
 	}

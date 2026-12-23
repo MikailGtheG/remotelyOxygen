@@ -43,6 +43,8 @@ var runHelper func()
 var (
 	listenWait    time.Duration // so lange auf einen belegten Port warten
 	signInDir     string        // Protokollordner des Agenten am Anmeldebildschirm
+	serveSecure   = func(state string) error { return errors.New("gibt es nur unter Windows") }
+	withSecure    = func(d desktop.Desktop) desktop.Desktop { return d }
 	prepareSignIn = func(data, state string) error { return errors.New("gibt es nur unter Windows") }
 )
 
@@ -74,7 +76,15 @@ func main() {
 	vddInstall := flag.String("vdd-install", "", "Setup: virtuellen Monitor aus dieser INF installieren (deaktiviert), beenden")
 	vddRemove := flag.Bool("vdd-remove", false, "Setup: virtuellen Monitor entfernen, beenden")
 	signIn := flag.String("signin", "", "nur für den Startdienst: Fernsteuerung am Anmeldebildschirm, eigener Ordner für Protokolle")
+	secure := flag.String("secure", "", "nur für den Startdienst: gesicherten Desktop (Sperrbildschirm, UAC) bereitstellen")
 	flag.Parse()
+	if *secure != "" {
+		if err := serveSecure(*secure); err != nil {
+			fmt.Fprintln(os.Stderr, "Gesicherter Desktop:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *showVersion {
 		fmt.Println("oxygen-agent", version)
 		return
@@ -155,6 +165,9 @@ func main() {
 
 	opts := web.Options{Cfg: cfg, Version: version, Audit: al, Updater: upd, SignIn: *signIn != ""}
 	if d, err := desktop.New(); err == nil {
+		if *signIn == "" {
+			d = withSecure(d)
+		}
 		opts.Desktop = d
 	} else {
 		log.Printf("Fernsteuerung deaktiviert: %v", err)

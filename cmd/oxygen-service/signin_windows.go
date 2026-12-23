@@ -12,14 +12,16 @@ import (
 	"github.com/MikailGtheG/remotelyOxygen/internal/winsession"
 )
 
-// signIn hält den Agenten am Anmeldebildschirm am Leben, solange niemand an der Konsole angemeldet ist.
-// Der Agent läuft als SYSTEM (nur so sind Bild und Eingabe dort möglich) und bietet ausschließlich die
-// Fernsteuerung. Meldet sich jemand an, beendet er sich selbst.
+// signIn hält genau einen SYSTEM-Prozess auf dem gesicherten Desktop der Konsole am Leben. Nur so sind Bild und
+// Eingabe dort möglich. Ist niemand angemeldet, ist das der Agent am Anmeldebildschirm, der ausschließlich die
+// Fernsteuerung bietet. Sonst ist es der Broker ohne Netzwerkzugang, über den der Agent des Benutzers
+// Sperrbildschirm und UAC-Abfragen erreicht. Beide beenden sich selbst, wenn die Lage wechselt.
 type signIn struct {
 	proc    syscall.Handle
 	started time.Time
 	next    time.Time
 	wait    time.Duration
+	hold    time.Time // bis dahin den Port nicht belegen
 }
 
 func (g *signIn) check() {
@@ -34,7 +36,11 @@ func (g *signIn) check() {
 		}
 		g.backoff()
 	}
-	if time.Now().Before(g.next) || !winsession.AtSignIn() {
+	if time.Now().Before(g.next) {
+		return
+	}
+	idle := winsession.AtSignIn()
+	if idle && time.Now().Before(g.hold) || !idle && winsession.ConsoleUser() == "" {
 		return
 	}
 	exe, data := parameter("Agent"), parameter("Data")
@@ -42,7 +48,11 @@ func (g *signIn) check() {
 		return
 	}
 	state := filepath.Join(os.Getenv("ProgramW6432"), "remotelyOxygen Service", "data")
-	p, err := winsession.StartAtSignIn(exe, "-data", data, "-signin", state)
+	args := []string{"-secure", state} // jemand ist angemeldet: Sperrbildschirm und UAC für dessen Agenten
+	if idle {
+		args = []string{"-data", data, "-signin", state}
+	}
+	p, err := winsession.StartSecure(exe, args...)
 	if err != nil {
 		g.backoff()
 		return
@@ -60,7 +70,7 @@ func (g *signIn) backoff() {
 // und lässt dem Agenten des Benutzers Zeit zum Start.
 func (g *signIn) release() {
 	g.kill()
-	g.wait, g.next = 0, time.Now().Add(30*time.Second)
+	g.wait, g.next, g.hold = 0, time.Time{}, time.Now().Add(30*time.Second)
 }
 
 func (g *signIn) kill() {

@@ -395,6 +395,43 @@ func (s *Server) handleSetMode(w http.ResponseWriter, r *http.Request, sess *aut
 	ok(w)
 }
 
+// POST /api/remote/signin {"password":"…"}: mit dem eigenen Windows-Konto am Rechner anmelden, entsperren oder
+// eine UAC-Abfrage bestätigen. Der Browser schickt das Kennwort nur für diesen Aufruf. Es wird geprüft, bevor
+// es getippt wird, damit am Rechner kein Fehlversuch entsteht, und weder gespeichert noch protokolliert.
+func (s *Server) handleRemoteSignIn(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	if s.remote == nil || s.o.Password == nil || sess.Guest || sess.Source != "windows" {
+		http.Error(w, "Nur mit einem Windows-Konto möglich", http.StatusForbidden)
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLoginBody)).Decode(&req) != nil || req.Password == "" {
+		http.Error(w, "Ungültige Anfrage", http.StatusBadRequest)
+		return
+	}
+	ip := clientIP(r)
+	userKey := "user:" + strings.ToLower(sess.Name)
+	if s.lim.Blocked("ip:"+ip, userKey) {
+		http.Error(w, "Zu viele Fehlversuche. Bitte später erneut versuchen.", http.StatusTooManyRequests)
+		return
+	}
+	if name, _, err := s.o.Password(sess.Name, req.Password); err != nil || !strings.EqualFold(name, sess.Name) {
+		s.lim.Fail("ip:"+ip, userKey)
+		s.o.Audit.Write("remote.signin.fail", sess.Name, ip, map[string]string{"reason": "credentials"})
+		time.Sleep(failDelay)
+		http.Error(w, "Das Kennwort ist falsch", http.StatusForbidden)
+		return
+	}
+	if err := s.remote.SignIn(sess.Name, req.Password); err != nil {
+		s.o.Audit.Write("remote.signin.fail", sess.Name, ip, map[string]string{"reason": err.Error()})
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	s.o.Audit.Write("remote.signin", sess.Name, ip, nil)
+	ok(w)
+}
+
 // GET /api/remote/virtual: Zustand des virtuellen Monitors und alle Monitore.
 func (s *Server) handleVirtual(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	if s.remote == nil {

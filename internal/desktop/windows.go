@@ -417,6 +417,9 @@ func (d *winDesktop) SecureAttention() error {
 	return nil
 }
 
+// SecureActive: Anmeldebildschirm und Broker arbeiten selbst auf dem gesicherten Desktop.
+func (d *winDesktop) SecureActive() bool { return SignIn || d.InputDesktopSecure() }
+
 // InputDesktopSecure: Auf Sperrbildschirm, Anmeldemaske und UAC-Dialog ist der Eingabe-Desktop
 // "Winlogon" statt "Default". Aus der Benutzersitzung lässt er sich dann meist gar nicht öffnen.
 func (d *winDesktop) InputDesktopSecure() bool {

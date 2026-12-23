@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/MikailGtheG/remotelyOxygen/internal/auth"
+	"github.com/MikailGtheG/remotelyOxygen/internal/config"
 	"github.com/MikailGtheG/remotelyOxygen/internal/remote"
 )
 
@@ -38,6 +39,9 @@ type dnsEntry struct {
 func (s *Server) viewerFor(sess *auth.Session, r *http.Request) remote.Viewer {
 	ip := clientIP(r)
 	v := remote.Viewer{ChatPeer: chatPeer(sess), Name: sess.Name, IP: ip, Agent: sess.Agent}
+	if sess.Role == config.RoleAdmin && sess.Source == "windows" && !sess.Guest {
+		v.Account = sess.Name
+	}
 	s.viewers.mu.Lock()
 	if c, ok := s.viewers.clients[sess.ID]; ok {
 		v.ClientComputer, v.ClientUser = c.computer, c.user

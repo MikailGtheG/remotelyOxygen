@@ -12,6 +12,7 @@ import { perfViews } from './views/perf.js';
 import { securityViews } from './views/security.js';
 import { stateTag } from './ui.js';
 import { startChat, stopChat } from './chat.js';
+import * as credential from './credential.js';
 
 if (!window.fetch || !window.WebSocket || !window.Promise || !window.AbortController ||
     !window.TextDecoder || !Element.prototype.replaceChildren) {
@@ -147,6 +148,7 @@ function buildNav() {
 
 async function showLogin(message) {
   state.me = null;
+  credential.drop();
   stopChat();
   lastActivity = -Infinity;
   if (cleanup) { try { cleanup(); } catch (_) { /* Ansicht ist schon weg */ } cleanup = null; }
@@ -176,22 +178,59 @@ $('login-more').addEventListener('click', () => {
   $('login-more').textContent = open ? 'Erweiterte Optionen anzeigen »' : '« Erweiterte Optionen ausblenden';
 });
 
+function login(user, password) {
+  return fetch('/auth/login', {
+    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user, password }),
+  });
+}
+
+// Nach der Windows-Anmeldung löst der Agent des Benutzers den vom Anmeldebildschirm ab. Mit dem Kennwort im
+// Arbeitsspeicher meldet sich die Oberfläche dort selbst wieder an.
+let resuming = false;
+async function resumeAfterSignIn() {
+  if (resuming) return;
+  const c = credential.current();
+  if (!c) {
+    showLogin('Am Rechner hat sich jemand bei Windows angemeldet. Bitte melden Sie sich hier erneut an, dann stehen alle Funktionen bereit.');
+    return;
+  }
+  resuming = true;
+  stopMini();
+  toast('Windows-Anmeldung läuft – die Verbindung wird gleich fortgesetzt');
+  try {
+    for (const end = Date.now() + 180000; Date.now() < end; await new Promise((r) => setTimeout(r, 2500))) {
+      let r;
+      try { r = await login(c.user, c.password); } catch (_) { continue; } // Agent startet noch
+      if (r.status >= 500) continue;
+      if (!r.ok) break;
+      const me = await api('/api/me').catch(() => null);
+      if (!me) continue;
+      await start();
+      credential.keep(c.user, c.password);
+      return;
+    }
+    showLogin('Der Agent des Windows-Kontos ist noch nicht erreichbar. Bitte melden Sie sich hier erneut an.');
+  } finally {
+    resuming = false;
+  }
+}
+
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const b = e.submitter;
   if (b) b.disabled = true;
   try {
-    const r = await fetch('/auth/login', {
-      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user: $('login-user').value, password: $('login-pass').value }),
-    });
+    const user = $('login-user').value, password = $('login-pass').value;
     $('login-pass').value = '';
+    const r = await login(user, password);
     if (!r.ok) {
       $('login-error').textContent = r.status === 429 ? 'Zu viele Fehlversuche. Bitte später erneut versuchen.' : 'Benutzername oder Kennwort ist falsch.';
       $('login-error').classList.remove('hidden');
       return;
     }
     history.replaceState(null, '', '/#/dashboard');
+    credential.keep(user, password);
     await start();
   } finally {
     if (b) b.disabled = false;
@@ -201,6 +240,7 @@ $('login-form').addEventListener('submit', async (e) => {
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch (_) { /* egal */ }
   state.me = null;
+  credential.drop();
   stopChat();
   if (cleanup) { cleanup(); cleanup = null; }
   history.replaceState(null, '', '/');
@@ -249,9 +289,10 @@ function route() {
 
 export function handleError(e) {
   if (e instanceof AuthError && state.me && state.me.features.signin) {
-    showLogin('Am Rechner hat sich jemand bei Windows angemeldet. Bitte melden Sie sich hier erneut an, dann stehen alle Funktionen bereit.');
+    resumeAfterSignIn();
     return;
   }
+  if (resuming) return; // Unterbrechung während der Übergabe ist normal
   if (e instanceof AuthError) { showLogin('Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.'); return; }
   toast(e.message || String(e), true);
 }
@@ -312,6 +353,7 @@ const ACTIONS = {
   'files.upload': 'Datei hochgeladen', 'files.download': 'Datei heruntergeladen', 'files.mkdir': 'Ordner angelegt',
   'files.rename': 'Umbenannt', 'files.delete': 'Gelöscht', 'term.start': 'Eingabeaufforderung geöffnet',
   'term.end': 'Eingabeaufforderung geschlossen', 'remote.start': 'Fernsteuerung gestartet', 'remote.end': 'Fernsteuerung beendet',
+  'remote.signin': 'Am Rechner angemeldet', 'remote.signin.fail': 'Anmeldung am Rechner fehlgeschlagen',
   'sys.kill': 'Prozess beendet', 'files.attr': 'Attribute geändert',
   'admin.service': 'Dienst gesteuert', 'admin.registry.set': 'Registrierungswert gesetzt', 'admin.registry.delete': 'Registrierung gelöscht',
   'admin.registry.create': 'Registrierungsschlüssel erstellt', 'admin.user': 'Benutzerkonto geändert', 'admin.power': 'Neustartoption ausgelöst',

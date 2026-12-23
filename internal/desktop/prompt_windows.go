@@ -1,0 +1,120 @@
+//go:build windows && (amd64 || arm64)
+
+package desktop
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/winsession"
+)
+
+// Beide Funktionen laufen nur im SYSTEM-Prozess auf dem gesicherten Desktop (Anmeldebildschirm oder Broker).
+
+func promptNames(account string) []string {
+	host, _ := os.Hostname()
+	return accountNames(account, host, winsession.FullName(account))
+}
+
+// lockedForOther: Die Sitzung ist gesperrt und gehört einem anderen Konto. Ein Kennwort würde dort nur
+// einen Fehlversuch auslösen.
+func lockedForOther(v promptView, account string) bool {
+	owner := winsession.ConsoleUser()
+	return !v.uac && v.user < 0 && owner != "" && !strings.EqualFold(owner, account)
+}
+
+func (d *winDesktop) CredentialPrompt(account string) (CredentialPrompt, error) {
+	var p CredentialPrompt
+	if !SignIn {
+		return p, ErrNoPrompt
+	}
+	err := withUI(3*time.Second, func(s *uiSession) error {
+		if err := s.load(); err != nil {
+			return err
+		}
+		v := analysePrompt(s.list, promptNames(account))
+		p.Kind, p.UAC = v.kind, v.uac
+		own := !v.uac && strings.EqualFold(winsession.ConsoleUser(), account)
+		p.Ready = v.kind == "password" && !lockedForOther(v, account) && (v.user >= 0 || v.match || v.tile >= 0 || own)
+		return nil
+	})
+	return p, err
+}
+
+func (d *winDesktop) CredentialFill(account, password string) error {
+	if !SignIn {
+		return ErrNoPrompt
+	}
+	names := promptNames(account)
+	return withUI(15*time.Second, func(s *uiSession) error {
+		view := func() (promptView, error) {
+			if err := s.load(); err != nil {
+				return promptView{}, err
+			}
+			v := analysePrompt(s.list, names)
+			switch {
+			case v.kind == "":
+				return v, ErrNoPrompt
+			case v.kind == "pin":
+				return v, ErrPINPrompt
+			case lockedForOther(v, account):
+				return v, ErrOtherPrompt
+			}
+			return v, nil
+		}
+		v, err := view()
+		if err != nil {
+			return err
+		}
+		own := !v.uac && strings.EqualFold(winsession.ConsoleUser(), account)
+		if v.user < 0 && !v.match && !own {
+			if v.tile < 0 {
+				return ErrOtherPrompt
+			}
+			// Kachel des Kontos auswählen, dann muss die Abfrage diesem Konto gelten
+			d.geometry()
+			d.MouseMove(s.list[v.tile].x-d.vx, s.list[v.tile].y-d.vy)
+			d.MouseButton(0, true)
+			d.MouseButton(0, false)
+			time.Sleep(1500 * time.Millisecond)
+			if v, err = view(); err != nil {
+				return err
+			}
+			if !v.match && v.user < 0 {
+				return ErrOtherPrompt
+			}
+		}
+		write := func(text string) {
+			d.Key(VKControl, true)
+			d.Key('A', true)
+			d.Key('A', false)
+			d.Key(VKControl, false)
+			for _, r := range text {
+				d.Unicode(r)
+			}
+		}
+		if v.user >= 0 {
+			if err := s.items[v.user].call(elSetFocus); err != nil {
+				return err
+			}
+			time.Sleep(150 * time.Millisecond)
+			if s.focusedPassword() { // nie einen Kontonamen ins falsche Feld schreiben
+				return errors.New("Das Feld für den Benutzernamen nimmt keine Eingabe an")
+			}
+			write(account)
+		}
+		if err := s.items[v.password].call(elSetFocus); err != nil {
+			return err
+		}
+		time.Sleep(150 * time.Millisecond)
+		if !s.focusedPassword() { // letzte Prüfung unmittelbar vor dem Tippen
+			return ErrNoPrompt
+		}
+		write(password)
+		d.Key(0x0D, true)
+		d.Key(0x0D, false)
+		return nil
+	})
+}

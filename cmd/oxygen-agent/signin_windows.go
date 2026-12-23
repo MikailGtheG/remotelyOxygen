@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -19,6 +20,45 @@ func init() {
 		signInDir = filepath.Join(pf, "remotelyOxygen Service", "data")
 	}
 	prepareSignIn = startSignIn
+	serveSecure = runBroker
+	withSecure = func(d desktop.Desktop) desktop.Desktop {
+		if signInDir == "" {
+			return d
+		}
+		return desktop.WithSecure(d, filepath.Join(signInDir, secureSocket))
+	}
+}
+
+const secureSocket = "secure.sock"
+
+// runBroker stellt dem Agenten des angemeldeten Benutzers den gesicherten Desktop bereit. Der Prozess gehört
+// zu genau einer Konsolensitzung und endet mit ihr, der Dienst startet dann den passenden Nachfolger.
+func runBroker(state string) error {
+	if !winsession.IsSystem() {
+		return errors.New("nur für den Startdienst")
+	}
+	if lf, err := os.OpenFile(filepath.Join(state, "secure.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600); err == nil {
+		log.SetOutput(lf)
+	}
+	path := filepath.Join(state, secureSocket)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ln, err := net.Listen("unix", path) // erbt die Rechte des Ordners: SYSTEM und Administratoren
+	if err != nil {
+		return err
+	}
+	go watchService()
+	go func() {
+		for range time.Tick(500 * time.Millisecond) {
+			if !winsession.OnConsole() || winsession.AtSignIn() {
+				ln.Close()
+				os.Exit(0)
+			}
+		}
+	}()
+	log.Printf("Gesicherter Desktop bereit in Sitzung %d", winsession.Current())
+	return desktop.ServeSecure(ln)
 }
 
 // startSignIn: Der Dienst hat diesen Prozess als SYSTEM auf dem Desktop des Anmeldebildschirms gestartet.

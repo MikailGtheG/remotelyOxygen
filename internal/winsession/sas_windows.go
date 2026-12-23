@@ -19,7 +19,7 @@ var (
 	procSendSAS      = syscall.NewLazyDLL("sas.dll").NewProc("SendSAS")
 )
 
-// Windows nimmt Strg+Alt+Entf nur von einem Dienst an. Der Agent am Anmeldebildschirm bittet deshalb den
+// Windows nimmt Strg+Alt+Entf nur von einem Dienst an. Die SYSTEM-Prozesse auf dem gesicherten Desktop bitten deshalb den
 // Startdienst darum, über ein Ereignis ohne weiteren Inhalt.
 const sasEvent = `Global\remotelyOxygen-SAS`
 
@@ -37,7 +37,7 @@ func RequestSAS() error {
 	return nil
 }
 
-// ServeSAS (Dienst) führt die Anforderungen aus, aber nur am Anmeldebildschirm. Kehrt nicht zurück.
+// ServeSAS (Dienst) führt die Anforderungen aus. Kehrt nicht zurück.
 func ServeSAS() {
 	name, _ := syscall.UTF16PtrFromString(sasEvent)
 	h, _, _ := procCreateEvent.Call(0, 0, 0, uintptr(unsafe.Pointer(name)))
@@ -48,9 +48,7 @@ func ServeSAS() {
 		if ev, err := syscall.WaitForSingleObject(syscall.Handle(h), syscall.INFINITE); err != nil || ev != syscall.WAIT_OBJECT_0 {
 			return
 		}
-		if AtSignIn() {
-			_ = sendSAS()
-		}
+		_ = sendSAS()
 	}
 }
 

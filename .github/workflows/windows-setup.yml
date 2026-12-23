@@ -223,7 +223,7 @@ jobs:
   anmeldebildschirm:
     needs: setup
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -249,6 +249,11 @@ jobs:
           Add-LocalGroupMember -SID S-1-5-32-544 -Member oxytest
           $pol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
           Set-ItemProperty $pol -Name dontdisplaylastusername -Value 1 -Type DWord
+          # Kennwortabfrage auf dem gesicherten Desktop erzwingen, falls die Maschine UAC überhaupt nutzt
+          $env:OXY_TEST_UAC = (Get-ItemProperty $pol).EnableLUA
+          Set-ItemProperty $pol -Name ConsentPromptBehaviorAdmin -Value 1 -Type DWord
+          Set-ItemProperty $pol -Name PromptOnSecureDesktop -Value 1 -Type DWord
+          Write-Host "UAC: $env:OXY_TEST_UAC"
           query session
           $me = (Get-Process -Id $PID).SessionId
           Get-CimInstance Win32_ComputerSystem | Format-List UserName
@@ -268,7 +273,7 @@ jobs:
           Get-Content $ini -ErrorAction SilentlyContinue
           $state = "$env:ProgramFiles\remotelyOxygen Service\data"
           function Show-State {
-            Get-Content "$state\agent.log" -Tail 20 -ErrorAction SilentlyContinue
+            Get-Content "$state\agent.log", "$state\secure.log" -Tail 20 -ErrorAction SilentlyContinue
             Get-Content "$env:ProgramData\remotelyOxygen\agent.log" -Tail 20 -ErrorAction SilentlyContinue
             Get-Process oxygen-agent -IncludeUserName -ErrorAction SilentlyContinue | Format-Table Id, SessionId, UserName
             query session
@@ -281,12 +286,18 @@ jobs:
           if ($acl) { throw 'Protokollordner für alle Benutzer lesbar' }
           $sas = (Get-ItemProperty $pol).SoftwareSASGeneration
           $env:OXY_TEST_SIGNIN = '127.0.0.1:24443'; $env:OXY_TEST_USER = 'oxytest'; $env:OXY_TEST_PASS = $pw
-          ./signin.test.exe '-test.v' '-test.timeout=8m' '-test.run=^TestSignInScreen$'
+          ./signin.test.exe '-test.v' '-test.timeout=10m' '-test.run=^TestSignInScreen$'
           $rc = $LASTEXITCODE
           Show-State
           if ((Get-ItemProperty $pol).SoftwareSASGeneration -ne $sas) { throw 'Richtlinie für Strg+Alt+Entf nicht zurückgesetzt' }
           if ($rc) { throw 'Ablauf am Anmeldebildschirm fehlgeschlagen' }
-          if (Get-Process oxygen-agent -IncludeUserName | Where-Object UserName -match 'SYSTEM$') { throw 'SYSTEM-Agent läuft nach der Anmeldung weiter' }
+          if ($env:OXY_TEST_UAC -eq '1' -and !(Get-Process charmap -ErrorAction SilentlyContinue)) { throw 'UAC bestätigt, aber das Programm läuft nicht' }
+          # Nach der Anmeldung darf als SYSTEM nur noch der Broker ohne Netzwerkport laufen
+          $sys = @(Get-CimInstance Win32_Process -Filter "Name='oxygen-agent.exe'" | Where-Object { (Invoke-CimMethod $_ GetOwner).User -eq 'SYSTEM' })
+          if ($sys.Count -ne 1 -or $sys[0].CommandLine -notmatch ' -secure ') { $sys | Format-List CommandLine; throw 'Falsche SYSTEM-Prozesse nach der Anmeldung' }
+          if (Get-NetTCPConnection -OwningProcess $sys[0].ProcessId -ErrorAction SilentlyContinue) { throw 'Broker hat Netzwerkverbindungen' }
+          icacls "$state\secure.sock"
+          if ((icacls "$state\secure.sock") -match 'Users|Everyone|oxytest|Authenticated') { throw 'Socket des Brokers für andere zugänglich' }
           Get-Content "$state\audit.log"
           # Rückweg: Nach dem Abmelden muss der Anmeldebildschirm wieder erreichbar sein
           $id = (Get-Process oxygen-agent -IncludeUserName | Where-Object UserName -match 'oxytest$' | Select-Object -First 1).SessionId
@@ -294,7 +305,7 @@ jobs:
           $back = $null
           for ($i = 0; !$back -and $i -lt 90; $i++) {
             Start-Sleep 1
-            $gate = Get-Process oxygen-agent -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -match 'SYSTEM$'
+            $gate = Get-Process oxygen-agent -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -match 'SYSTEM$' | Select-Object -First 1
             if ($gate) { $back = Get-NetTCPConnection -LocalPort 24443 -State Listen -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $gate.Id }
           }
           if (!$back) { Show-State; throw 'Nach dem Abmelden kein Agent am Anmeldebildschirm' }

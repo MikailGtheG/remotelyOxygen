@@ -286,6 +286,7 @@ var signInPaths = map[string]bool{
 	"/auth/logout": true, "/api/activity": true, "/api/me": true, "/api/sys/info": true, "/api/sys/load": true,
 	"/api/remote/stream": true, "/api/remote/input": true, "/api/remote/modes": true, "/api/remote/mode": true,
 	"/api/remote/virtual": true, "/api/remote/annotation": true, "/api/remote/client": true,
+	"/api/remote/signin": true,
 }
 
 // signInPublic: Routen ohne Sitzung, die am Anmeldebildschirm erreichbar bleiben.
@@ -427,6 +428,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/remote/modes", s.require(admin, s.handleModes))
 	mux.HandleFunc("POST /api/remote/client", s.require(view, s.handleClientInfo))
 	mux.HandleFunc("GET /api/helper/download", s.require(admin, s.handleHelperDownload))
+	mux.HandleFunc("POST /api/remote/signin", s.require(admin, s.handleRemoteSignIn))
 	mux.HandleFunc("POST /api/remote/mode", s.require(admin, s.handleSetMode))
 	mux.HandleFunc("GET /api/remote/virtual", s.require(view, s.handleVirtual))
 	mux.HandleFunc("POST /api/remote/virtual", s.require(admin, s.handleSetVirtual))

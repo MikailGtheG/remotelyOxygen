@@ -31,7 +31,7 @@ Fernwartung ist ein Generalschlüssel für den Rechner. Jede Entscheidung hier g
 2. **Schreibende Aufrufe:** nur `POST` mit `Origin` = eigener Host **und** `X-Oxygen-CSRF` = Token der Sitzung.
 3. **WebSockets:** `Origin` muss stimmen, Sitzung und Rolle werden beim Handshake geprüft, Nachrichten sind auf 1 MiB begrenzt.
 4. **Sitzungen:** 256-Bit-Zufall, serverseitig gespeichert. Leerlauf-Ablauf nach 30 Minuten, absoluter Ablauf nach 12 Stunden, beim Abmelden sofort ungültig.
-5. **Passwörter** werden nie gespeichert oder protokolliert. Die Windows-Anmeldung prüft per `LogonUserW`, das Token wird danach sofort geschlossen.
+5. **Passwörter** werden vom Agenten nie gespeichert oder protokolliert. Die Oberfläche hält das eigene Kennwort nur im Arbeitsspeicher des Tabs (siehe „Gesicherter Desktop“). Die Windows-Anmeldung prüft per `LogonUserW`, das Token wird danach sofort geschlossen.
 6. **OIDC:** Authorization Code mit PKCE (S256), `state` und `nonce` an die Sitzung gebunden, ID-Token-Signatur (RS256/ES256) über JWKS geprüft, `iss`, `aud`, `exp`, `nonce` geprüft. Keine Rolle ohne passende Gruppe.
 7. **Audit:** Anmeldung (erfolgreich und fehlgeschlagen), Start und Ende von Fernsteuerung und Terminal, jede Dateiänderung, jedes Beenden eines Prozesses. Das Protokoll ist JSON Lines, Passwörter und Dateiinhalte stehen nie darin.
 8. **Fehlermeldungen** nach außen sind knapp, Details stehen nur im Log.
@@ -55,8 +55,21 @@ Ist niemand an der Konsole angemeldet, startet der Dienst den Agenten als SYSTEM
 | Zugang | dieselbe Anmeldung, Drosselung, IP-Filter und Rollen wie sonst. Für den Desktop ist danach zusätzlich die Windows-Anmeldung nötig. |
 | Programmdatei | der Dienst startet nur Programme unter `Program Files`. Bei einem anderen Installationsordner bleibt der Anmeldebildschirm unerreichbar, das Setup weist darauf hin. |
 | Dateien | SYSTEM liest Konfiguration und Zertifikat nur. Protokolle liegen in `Program Files\remotelyOxygen Service\data`, lesbar für SYSTEM und Administratoren. Das Journal des Agenten zeigt sie mit an. |
-| Übergabe | bei jeder Windows-Anmeldung endet der SYSTEM-Agent, der Agent des Benutzers übernimmt den Port. Web-Sitzungen werden nicht übertragen, eine neue Anmeldung ist nötig. |
+| Übergabe | bei jeder Windows-Anmeldung endet der SYSTEM-Agent, der Agent des Benutzers übernimmt den Port. Web-Sitzungen werden nicht übertragen. Liegt das Kennwort noch im Browser-Tab, meldet sich die Oberfläche selbst wieder an. |
 | Strg+Alt+Entf | die Richtlinie `SoftwareSASGeneration` wird nur für den Augenblick gesetzt und danach auf den vorigen Wert gebracht. |
+
+## Gesicherter Desktop: Sperrbildschirm und UAC (0.5)
+
+Ist jemand angemeldet, hält der Dienst statt des Anmeldebildschirm-Agenten einen SYSTEM-Prozess ohne Netzwerkzugang bereit (`oxygen-agent.exe -secure`, der Broker). Der Agent des Benutzers holt darüber Bild und Eingabe, solange Windows den gesicherten Desktop zeigt.
+
+| Thema | Umsetzung |
+|---|---|
+| Zugang zum Broker | nur über einen Unix-Socket in `Program Files\\remotelyOxygen Service\\data`, den nur SYSTEM und Administratoren öffnen dürfen. Programme ohne erhöhte Rechte können darüber keine UAC-Abfrage bestätigen. |
+| Wer darf bedienen | nur die Rolle `admin`. Gäste mit Eingaberecht sind auf dem gesicherten Desktop gesperrt. |
+| Anmeldeangebot | erkennt der Broker ein Kennwortfeld von Windows (`LogonUI.exe`, `consent.exe`, `CredentialUIBroker.exe` aus System32), bietet die Fernsteuerung die Anmeldung mit dem eigenen Windows-Konto an. |
+| Kennwort | bleibt nur im Arbeitsspeicher des Browser-Tabs, bis zum Abmelden, Ablauf, Neuladen oder Schließen. Der Agent bekommt es erst beim Klick, prüft es, tippt es ein und vergisst es. Es steht in keiner Datei und in keinem Protokoll. |
+| Kein Tippen ins falsche Feld | unmittelbar vor dem Kennwort muss der Tastaturfokus auf einem Windows-Kennwortfeld liegen, sonst bricht der Vorgang ab. Bei PIN-Abfragen und gesperrten Sitzungen anderer Konten wird nichts eingegeben. |
+| Protokoll | `remote.signin` und `remote.signin.fail` mit Konto und Adresse |
 
 ## Verwaltungsfunktionen (Phase 2)
 
@@ -80,7 +93,7 @@ Jede ändernde Aktion steht im Audit-Log; Passwörter werden nie protokolliert. 
 ## Bekannte Grenzen
 
 - Terminal und Dateiverwaltung laufen mit den Rechten des Agent-Prozesses. In Phase 1 sind das die Rechte des Benutzers, unter dem der Agent läuft, und deshalb nur mit Rolle `admin` erreichbar. Ab Phase 2 läuft der Agent als SYSTEM, dann werden Terminal und Dateien mit dem Token des angemeldeten Windows-Kontos ausgeführt.
-- Sperrbildschirm und UAC-Dialoge einer laufenden Sitzung lassen sich nicht bedienen. Den Anmeldebildschirm deckt der folgende Abschnitt ab.
+- Sperrbildschirm und UAC-Dialoge sind nur in der Konsolensitzung bedienbar und nur, wenn das eingerichtete Windows-Konto Administrator ist (siehe „Gesicherter Desktop“). In Remotedesktop-Sitzungen bleiben sie gesperrt.
 - Linux: Anmeldung in Phase 1 nur über OIDC. Lokale Linux-Konten (PAM) folgen in Phase 3.
 
 ### Sitzungsende und Belastungsgrenzen

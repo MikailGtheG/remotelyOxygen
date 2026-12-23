@@ -32,5 +32,6 @@ if [ "${SKIP_E2E:-0}" != "1" ]; then
   echo "== End-to-End (Chrome)"
   go build -tags oxyfake -o /tmp/oxy-test ./cmd/oxygen-agent
   OXY_BIN=/tmp/oxy-test python3 -I test/e2e.py
+  python3 -I test/prompt.py
 fi
 echo "fertig: dist/"

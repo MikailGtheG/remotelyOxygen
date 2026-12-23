@@ -22,7 +22,7 @@ func TestTrusted(t *testing.T) {
 	if IsSystem() {
 		t.Skip("Test läuft als SYSTEM")
 	}
-	if _, err := StartAtSignIn(`D:\Tools\x.exe`); err == nil {
+	if _, err := StartSecure(`D:\Tools\x.exe`); err == nil {
 		t.Error("Programm außerhalb von Program Files gestartet")
 	}
 }

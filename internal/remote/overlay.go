@@ -42,6 +42,7 @@ type Viewer struct {
 	ClientComputer string    `json:"clientComputer,omitempty"`
 	ClientUser     string    `json:"clientUser,omitempty"`
 	Since          time.Time `json:"since"`
+	Account        string    `json:"-"` // Windows-Konto für das Anmeldeangebot, leer = keines
 }
 
 // Peer: Teilnehmer der Fernsteuerung mit seiner Farbe. Details nur für Admins (siehe Peers).

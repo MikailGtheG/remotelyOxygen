@@ -20,12 +20,15 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/MikailGtheG/remotelyOxygen/internal/desktop"
 )
 
-// Vollständiger Ablauf auf der Windows-Testmaschine: Anmeldebildschirm sehen, Strg+Alt+Entf senden, Konto und
-// Kennwort eintippen, anmelden – danach muss der Agent des Benutzers übernehmen.
+// Vollständiger Ablauf auf der Windows-Testmaschine: Anmeldebildschirm sehen, Strg+Alt+Entf, mit dem Angebot
+// anmelden, Übergabe an den Agenten des Benutzers, Sitzung sperren und entsperren, UAC-Abfrage bestätigen.
 func TestSignInScreen(t *testing.T) {
 	host := os.Getenv("OXY_TEST_SIGNIN")
 	if host == "" || os.Getenv("GITHUB_ACTIONS") != "true" {
@@ -48,42 +51,117 @@ func TestSignInScreen(t *testing.T) {
 		t.Fatal("Bild ist leer")
 	}
 	ws := c.input()
-	send := func(m map[string]any) {
-		if err := ws.write(m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	send(map[string]any{"t": "m", "x": 200, "y": 600, "iw": 1024, "ih": 768})
-	time.Sleep(time.Second)
-	moved := c.frame()
-	t.Logf("nach Mausbewegung geändert: %.4f", changed(first, moved))
-	send(map[string]any{"t": "sk", "s": "{CAD}"})
-	time.Sleep(4 * time.Second)
-	second := c.frame()
-	show(t, "nach Strg+Alt+Entf", second)
-	if changed(first, second) < 0.002 {
-		t.Error("Strg+Alt+Entf ohne Wirkung")
-	}
-	send(map[string]any{"t": "txt", "s": user})
-	send(map[string]any{"t": "sk", "s": "{TAB}"})
-	send(map[string]any{"t": "txt", "s": pass})
-	time.Sleep(time.Second)
-	show(t, "Konto eingetippt", c.frame())
-	send(map[string]any{"t": "sk", "s": "{ENTER}"})
+	ws.keys(t, "{CAD}")
+	ws.wait(t, "password", true, 20*time.Second)
+	show(t, "Kennwortabfrage", c.frame())
+	c.confirm(pass)
 	start := time.Now()
-	for time.Since(start) < 4*time.Minute {
+	n := dial(t, host)
+	for !(n.tryLogin(user, pass) && !n.signIn) {
+		if time.Since(start) > 4*time.Minute {
+			t.Fatal("Agent des Benutzers hat nicht übernommen")
+		}
 		time.Sleep(3 * time.Second)
-		n := dial(t, host)
-		if n.tryLogin(user, pass) && !n.signIn {
-			t.Logf("Agent des Benutzers hat nach %s übernommen", time.Since(start).Round(time.Second))
-			if s := n.status("/api/sys/procs"); s != 200 {
-				t.Errorf("voller Zugriff fehlt: %d", s)
-			}
-			show(t, "Desktop", n.frame())
+		n = dial(t, host)
+	}
+	t.Logf("Agent des Benutzers hat nach %s übernommen", time.Since(start).Round(time.Second))
+	if s := n.status("/api/sys/procs"); s != 200 {
+		t.Errorf("voller Zugriff fehlt: %d", s)
+	}
+
+	// Sperrbildschirm
+	time.Sleep(20 * time.Second) // erste Anmeldung: Desktop aufbauen lassen
+	ws = n.input()
+	desk := n.frame()
+	show(t, "Desktop", desk)
+	ws.keys(t, "#l")
+	time.Sleep(5 * time.Second)
+	locked := n.frame()
+	show(t, "gesperrt", locked)
+	if changed(desk, locked) < 0.05 {
+		t.Fatal("Sperrbildschirm nicht im Bild")
+	}
+	if s := n.post("/api/remote/signin", map[string]string{"password": "falsch"}); s != 403 {
+		t.Errorf("falsches Kennwort: %d", s)
+	}
+	ws.keys(t, "{CAD}")
+	ws.wait(t, "password", true, 20*time.Second)
+	n.confirm(pass)
+	ws.wait(t, "", false, 30*time.Second)
+	time.Sleep(3 * time.Second)
+	show(t, "entsperrt", n.frame())
+	if s := n.post("/api/remote/signin", map[string]string{"password": pass}); s != 409 {
+		t.Errorf("ohne Kennwortabfrage: %d statt 409", s)
+	}
+
+	// UAC: erhöhten Prozess über „Ausführen“ starten
+	if os.Getenv("OXY_TEST_UAC") != "1" {
+		t.Log("UAC auf dieser Maschine abgeschaltet")
+		return
+	}
+	ws.keys(t, "#r")
+	time.Sleep(3 * time.Second)
+	ws.send(t, map[string]any{"t": "txt", "s": `powershell -w hidden -c "saps charmap -verb runas"`})
+	time.Sleep(time.Second)
+	show(t, "Ausführen", n.frame())
+	ws.keys(t, "{ENTER}")
+	ws.wait(t, "password", true, 60*time.Second)
+	show(t, "UAC-Abfrage", n.frame())
+	n.confirm(pass)
+	ws.wait(t, "", false, 30*time.Second)
+}
+
+func (c *web) post(path string, body any) int {
+	c.t.Helper()
+	b, _ := json.Marshal(body)
+	r, _ := http.NewRequest("POST", "https://"+c.host+path, bytes.NewReader(b))
+	r.Header.Set("Origin", "https://"+c.host)
+	r.Header.Set("X-Oxygen-CSRF", c.csrf)
+	resp, err := c.c.Do(r)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		c.t.Logf("%s: %d %s", path, resp.StatusCode, bytes.TrimSpace(msg))
+	}
+	return resp.StatusCode
+}
+
+// confirm nimmt das Anmeldeangebot an.
+func (c *web) confirm(pass string) {
+	c.t.Helper()
+	if s := c.post("/api/remote/signin", map[string]string{"password": pass}); s != 200 {
+		show(c.t, "Anmeldeangebot fehlgeschlagen", c.frame())
+		c.t.Fatalf("Anmeldeangebot: %d", s)
+	}
+}
+
+func (s *socket) send(t *testing.T, m map[string]any) {
+	t.Helper()
+	if err := s.write(m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *socket) keys(t *testing.T, k string) {
+	t.Helper()
+	s.send(t, map[string]any{"t": "sk", "s": k})
+}
+
+// wait wartet auf die gemeldete Kennwortabfrage.
+func (s *socket) wait(t *testing.T, kind string, ready bool, limit time.Duration) {
+	t.Helper()
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		s.mu.Lock()
+		p := s.prompt
+		s.mu.Unlock()
+		if p.Kind == kind && p.Ready == ready {
 			return
 		}
 	}
-	t.Fatal("Agent des Benutzers hat nicht übernommen")
+	t.Fatalf("Kennwortabfrage: %+v, erwartet %q %v", s.prompt, kind, ready)
 }
 
 type web struct {
@@ -168,7 +246,11 @@ func (c *web) frame() image.Image {
 	return img
 }
 
-type socket struct{ c *tls.Conn }
+type socket struct {
+	c      *tls.Conn
+	mu     sync.Mutex
+	prompt desktop.CredentialPrompt
+}
 
 func (c *web) input() *socket {
 	c.t.Helper()
@@ -192,6 +274,7 @@ func (c *web) input() *socket {
 	if !strings.Contains(line, "101") {
 		c.t.Fatalf("WebSocket: %s", line)
 	}
+	s := &socket{c: conn}
 	go func() { // Meldungen des Agenten im Klartext (Fehler, sicherer Desktop)
 		for {
 			var h [2]byte
@@ -206,12 +289,22 @@ func (c *web) input() *socket {
 			}
 			b := make([]byte, n)
 			_, _ = io.ReadFull(br, b)
+			var m struct {
+				T      string
+				Prompt desktop.CredentialPrompt
+			}
+			if json.Unmarshal(b, &m) == nil && m.T == "cred" {
+				fmt.Printf("Agent: %s\n", b)
+				s.mu.Lock()
+				s.prompt = m.Prompt
+				s.mu.Unlock()
+			}
 			if strings.Contains(string(b), `"err"`) || strings.Contains(string(b), `"secure"`) {
 				fmt.Printf("Agent: %s\n", b)
 			}
 		}
 	}()
-	return &socket{conn}
+	return s
 }
 
 func (s *socket) write(m map[string]any) error {
