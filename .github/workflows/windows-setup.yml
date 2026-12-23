@@ -297,7 +297,7 @@ jobs:
           if ($rc) { throw 'Ablauf am Anmeldebildschirm fehlgeschlagen' }
           if ($env:OXY_TEST_UAC -eq '1' -and !(Get-Process charmap -ErrorAction SilentlyContinue)) { throw 'UAC bestätigt, aber das Programm läuft nicht' }
           # Nach der Anmeldung darf als SYSTEM nur noch der Broker ohne Netzwerkport laufen
-          $sys = @(Get-CimInstance Win32_Process -Filter "Name='oxygen-agent.exe'" | Where-Object { (Invoke-CimMethod $_ GetOwner).User -eq 'SYSTEM' })
+          $sys = @(Get-CimInstance Win32_Process -Filter "Name='oxygen-agent.exe'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'SYSTEM' })
           if ($sys.Count -ne 1 -or $sys[0].CommandLine -notmatch ' -secure ') { $sys | Format-List CommandLine; throw 'Falsche SYSTEM-Prozesse nach der Anmeldung' }
           if (Get-NetTCPConnection -OwningProcess $sys[0].ProcessId -ErrorAction SilentlyContinue) { throw 'Broker hat Netzwerkverbindungen' }
           icacls "$state\secure.sock"
