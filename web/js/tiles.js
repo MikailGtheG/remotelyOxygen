@@ -8,7 +8,7 @@ export function tileScreen(label) {
   c.setAttribute('role', 'img');
   c.setAttribute('aria-label', label);
   const g = c.getContext('2d', { alpha: false });
-  let seen = false, abort = null;
+  let seen = false, abort = null, announced = false;
   Object.defineProperty(c, 'naturalWidth', { get: () => (seen ? c.width : 0) });
   Object.defineProperty(c, 'naturalHeight', { get: () => (seen ? c.height : 0) });
 
@@ -27,7 +27,8 @@ export function tileScreen(label) {
     if (n && (c.width !== w || c.height !== hh)) { c.width = w; c.height = hh; }
     bitmaps.forEach((b, i) => { g.drawImage(b, parts[i].x, parts[i].y); b.close(); });
     if (n) seen = true;
-    if (seen) c.dispatchEvent(new Event('load'));
+    // „load“ wie bei einem Bild nur einmal je Verbindung, sonst verschwände das stehende Bild bei der Übergabe
+    if (seen && !announced) { announced = true; c.dispatchEvent(new Event('load')); }
   }
 
   async function run(url, signal) {
@@ -60,6 +61,7 @@ export function tileScreen(label) {
     c.close();
     const a = (abort = new AbortController());
     c.dataset.src = url;
+    announced = false;
     run(url, a.signal).catch(() => { if (!a.signal.aborted) c.dispatchEvent(new Event('error')); });
   };
   c.close = () => { if (abort) abort.abort(); abort = null; };
