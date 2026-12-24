@@ -1,0 +1,30 @@
+{
+  "product": "remotelyOxygen",
+  "version": "0.6.0",
+  "channel": "stable",
+  "published": "2026-12-24T12:40:49Z",
+  "rollout": 100,
+  "notes": "# remotelyOxygen 0.6.0\n\n## Neu: Anmeldung am Active Directory\n\n- Unter **Sicherheit → AD-Anmeldung** einstellbar, unabhängig davon, ob der Rechner selbst in der Domäne ist.\n- Rechte über zwei AD-Gruppen: Vollzugriff und nur Ansehen; verschachtelte Gruppen zählen mit.\n- Nur verschlüsselt (LDAPS oder StartTLS), das Zertifikat wird immer geprüft. Eine eigene CA lässt sich hinterlegen.\n- „Anmeldung prüfen …“ testet ein Konto, bevor gespeichert wird.\n- Konten des Computers funktionieren weiter.\n\nVoraussetzung: Der Domänencontroller hat ein Zertifikat, das auf seinen Namen ausgestellt ist, und gehört der\nRechner nicht zur Domäne, muss sein Name auflösbar sein.\n\n## Sonstiges\n\n- Das Setup nennt als Herausgeber „remotelyOxygen“.",
+  "files": {
+    "linux-amd64": {
+      "name": "oxygen-agent-linux-amd64",
+      "sha256": "bed86b17a1a2da9c2956aeb20bcd9e1130488edc13f5c20001b9345760ba199f",
+      "size": 9756820
+    },
+    "linux-arm64": {
+      "name": "oxygen-agent-linux-arm64",
+      "sha256": "facdd690d2fc384f1535faa17a25d7ca3ebd8210a5d8caa0c935a6526503aed1",
+      "size": 9240724
+    },
+    "windows-amd64": {
+      "name": "oxygen-agent-windows-amd64.exe",
+      "sha256": "c2a0b471484dbd33cbdf2cfd2cff7fd28cc1fd4b6f01cdcd526e7ed6af4c7a0d",
+      "size": 10692096
+    },
+    "windows-arm64": {
+      "name": "oxygen-agent-windows-arm64.exe",
+      "sha256": "3da5a25464bb866d4990fbbe79b411ef245b99889177efd2b12cf89298dce8e3",
+      "size": 9956864
+    }
+  }
+}
