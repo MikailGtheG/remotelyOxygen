@@ -19,7 +19,7 @@ const CookieName = "__Host-oxy_sid"
 
 type Identity struct {
 	Name   string `json:"name"`   // Anzeigename, z. B. PC01\mikail oder mikail@authentik
-	Source string `json:"source"` // windows | oidc
+	Source string `json:"source"` // windows | oidc | ad | invite
 	Role   string `json:"role"`   // view | admin
 }
 

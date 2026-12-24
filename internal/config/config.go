@@ -49,12 +49,64 @@ type OIDC struct {
 	DisplayName  string   `json:"display_name,omitempty"` // Beschriftung des Buttons, z. B. "Authentik"
 }
 
+// AD: Anmeldung an einem Active Directory, unabhängig von der Domänenmitgliedschaft des Rechners.
+type AD struct {
+	Enabled    bool   `json:"enabled"`
+	Server     string `json:"server"`             // dc01.firma.local, optional mit :Port
+	StartTLS   bool   `json:"starttls,omitempty"` // sonst LDAPS (Port 636)
+	Domain     string `json:"domain"`             // firma.local
+	BaseDN     string `json:"base_dn,omitempty"`  // leer: aus der Domäne
+	AdminGroup string `json:"admin_group,omitempty"`
+	ViewGroup  string `json:"view_group,omitempty"`
+	CACert     string `json:"ca_cert,omitempty"` // PEM der eigenen Zertifizierungsstelle
+}
+
+// Endpoint liefert Rechnername, Port und ob StartTLS nötig ist.
+func (a AD) Endpoint() (host, port string, startTLS bool) {
+	port = "636"
+	if a.StartTLS {
+		port = "389"
+	}
+	host = a.Server
+	if h, p, err := net.SplitHostPort(a.Server); err == nil {
+		host, port = h, p
+	}
+	return host, port, a.StartTLS
+}
+
+// Base ist der Suchbereich.
+func (a AD) Base() string {
+	if a.BaseDN != "" {
+		return a.BaseDN
+	}
+	return "DC=" + strings.ReplaceAll(a.Domain, ".", ",DC=")
+}
+
+// Check prüft die Angaben, mit denen eine Anmeldung möglich ist.
+func (a AD) Check() error {
+	host, _, _ := a.Endpoint()
+	if host == "" || strings.ContainsAny(host, "/ ") {
+		return errors.New("ad: server angeben, z. B. dc01.firma.local (ohne ldap://)")
+	}
+	if a.Domain == "" || strings.ContainsAny(a.Domain, `\/@,= `) {
+		return errors.New("ad: domain angeben, z. B. firma.local")
+	}
+	if a.AdminGroup == "" && a.ViewGroup == "" {
+		return errors.New("ad: mindestens eine Gruppe angeben")
+	}
+	if a.CACert != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(a.CACert)) {
+		return errors.New("ad: CA-Zertifikat ist kein gültiges PEM")
+	}
+	return nil
+}
+
 type Config struct {
 	Listen      string       `json:"listen"`
 	CertFile    string       `json:"cert_file,omitempty"`
 	KeyFile     string       `json:"key_file,omitempty"`
 	Access      []AccessRule `json:"access"`
 	OIDC        *OIDC        `json:"oidc,omitempty"`
+	AD          *AD          `json:"ad,omitempty"`
 	WindowsAuth *bool        `json:"windows_auth,omitempty"` // Standard: an (nur unter Windows wirksam)
 	Allow       []string     `json:"allow,omitempty"`        // IP-Allowlist (CIDR), leer = alle
 	UploadMaxMB int          `json:"upload_max_mb,omitempty"`
@@ -212,6 +264,11 @@ func (c *Config) Validate() error {
 	if o := c.OIDC; o != nil {
 		if !strings.HasPrefix(o.Issuer, "https://") || o.ClientID == "" || !strings.HasPrefix(o.RedirectURL, "https://") {
 			return errors.New("oidc: issuer und redirect_url müssen https:// sein, client_id ist Pflicht")
+		}
+	}
+	if a := c.AD; a != nil && a.Enabled {
+		if err := a.Check(); err != nil {
+			return err
 		}
 	}
 	for _, a := range c.Allow {

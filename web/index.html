@@ -25,7 +25,11 @@
 
     <section id="login-password" class="login-sec hidden">
       <span class="legend">Windows-Authentifizierung</span>
-      <p>Bitte geben Sie den Benutzernamen und das Kennwort für diesen Computer ein.</p>
+      <p id="login-password-text">Bitte geben Sie den Benutzernamen und das Kennwort für diesen Computer ein.</p>
+      <div id="login-target-row" class="login-grid login-target hidden">
+        <label for="login-target">Anmelden an</label>
+        <select id="login-target"><option value="local">Dieser Computer</option><option value="ad">Active Directory</option></select>
+      </div>
       <div class="login-grid">
         <label for="login-user">Benutzername</label>
         <input id="login-user" name="username" autocomplete="username" required>

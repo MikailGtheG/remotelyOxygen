@@ -60,6 +60,8 @@ input[type=checkbox] { min-height: 0; width: 16px; height: 16px; padding: 0; mar
 .login-sec p { margin: 4px 0 14px; color: var(--muted); }
 .login-grid { display: grid; grid-template-columns: 110px 1fr 110px; gap: 10px 12px; align-items: center; }
 .login-grid label { color: var(--text); }
+.login-target { margin-bottom: var(--s3); }
+.login-target select { width: 100%; grid-column: 2; }
 .login-grid input { width: 100%; }
 .login-grid button { width: 100%; grid-column: 3; grid-row: 1 / span 2; align-self: center; }
 .login-sso { display: grid; grid-template-columns: 1fr 110px; gap: 12px; align-items: center; }

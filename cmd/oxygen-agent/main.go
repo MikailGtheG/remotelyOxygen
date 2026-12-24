@@ -178,7 +178,7 @@ func main() {
 	}
 	attachVirtual(&opts, stateDir)
 	testHooks(&opts) // nur im Test-Build (Tag oxyfake) belegt
-	if opts.Password == nil && opts.OIDC == nil {
+	if opts.Password == nil && opts.OIDC == nil && (cfg.AD == nil || !cfg.AD.Enabled) {
 		log.Fatal("Keine Anmeldemethode aktiv: unter Linux \"oidc\" in config.json eintragen")
 	}
 	ui, err := fs.Sub(remotelyoxygen.WebFS, "web")

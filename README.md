@@ -104,6 +104,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now oxygen-agent
 |---|---|
 | `listen` | Adresse und Port, Windows-EXE `:16500`, ohne Setup `:2000` |
 | `access` | Regeln: `{"sid": "S-1-5-32-544", "role": "admin"}` (Windows-Gruppe/-Konto) oder `{"group": "…", "role": "view"}` (OIDC-Gruppe). Ohne passende Regel gibt es keinen Zugang. |
+| `ad` | Anmeldung an einem Active Directory, auch ohne Domänenmitgliedschaft: `enabled`, `server`, `domain`, `starttls`, `base_dn`, `admin_group`, `view_group`, `ca_cert`. Einstellbar unter Sicherheit → AD-Anmeldung. |
 | `oidc` | `issuer`, `client_id`, `client_secret`, `redirect_url` (`https://<rechner>:2000/auth/oidc/callback`), `groups_claim`, `display_name` |
 | `windows_auth` | `false` schaltet die Windows-Anmeldung ab (nur SSO) |
 | `allow` | IP-Allowlist (CIDR), leer = alle |

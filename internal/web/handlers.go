@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -22,6 +23,10 @@ import (
 
 func (s *Server) handleMethods(w http.ResponseWriter, r *http.Request) {
 	m := map[string]any{"password": s.o.Password != nil, "signin": s.o.SignIn}
+	if ad, ok := s.ad(); ok {
+		m["password"] = true
+		m["ad"] = map[string]any{"domain": ad.Domain, "local": s.o.Password != nil}
+	}
 	if s.o.OIDC != nil {
 		m["oidc"] = map[string]string{"name": s.o.OIDC.DisplayName()}
 	}
@@ -77,13 +82,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "falscher Origin", http.StatusForbidden)
 		return
 	}
-	if s.o.Password == nil {
+	ad, hasAD := s.ad()
+	if s.o.Password == nil && !hasAD {
 		http.Error(w, "Anmeldung mit Passwort ist nicht aktiviert", http.StatusNotFound)
 		return
 	}
 	var req struct {
 		User     string `json:"user"`
 		Password string `json:"password"`
+		AD       bool   `json:"ad"` // am Active Directory anmelden statt an diesem Computer
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxLoginBody)).Decode(&req); err != nil || req.User == "" {
 		http.Error(w, "ungültige Anfrage", http.StatusBadRequest)
@@ -94,6 +101,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.lim.Blocked("ip:"+ip, userKey) {
 		s.o.Audit.Write("login.blocked", req.User, ip, nil)
 		http.Error(w, "Zu viele Fehlversuche. Bitte später erneut versuchen.", http.StatusTooManyRequests)
+		return
+	}
+	if hasAD && !req.AD {
+		// „name@firma.local“ und „FIRMA\name“ meinen das Verzeichnis, auch ohne Auswahl
+		_, explicit, err := auth.ADAccount(ad, req.User)
+		req.AD = err == nil && explicit
+	}
+	if req.AD || s.o.Password == nil {
+		if !hasAD {
+			http.Error(w, "Anmeldung am Active Directory ist nicht aktiviert", http.StatusNotFound)
+			return
+		}
+		s.loginAD(w, r, ad, req.User, req.Password, ip, userKey)
 		return
 	}
 	name, sids, err := s.o.Password(req.User, req.Password)
@@ -115,6 +135,39 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.startSession(w, r, auth.Identity{Name: name, Source: "windows", Role: role}, func(x *auth.Session) { x.Groups = sids })
 	writeJSON(w, map[string]string{"ok": "1"})
+}
+
+// ad liefert die Einstellungen, wenn die Anmeldung am Active Directory eingeschaltet ist.
+func (s *Server) ad() (ad config.AD, ok bool) {
+	s.o.Cfg.Read(func(c *config.Config) {
+		if c.AD != nil && c.AD.Enabled {
+			ad, ok = *c.AD, true
+		}
+	})
+	return ad, ok
+}
+
+func (s *Server) loginAD(w http.ResponseWriter, r *http.Request, ad config.AD, account, password, ip, userKey string) {
+	name, role, err := auth.ADLogin(r.Context(), ad, account, password)
+	if err == nil && role != "" {
+		s.startSession(w, r, auth.Identity{Name: name, Source: "ad", Role: role})
+		writeJSON(w, map[string]string{"ok": "1"})
+		return
+	}
+	reason := "no-role"
+	if errors.Is(err, auth.ErrCredentials) {
+		reason = "credentials"
+	} else if err != nil {
+		// Störung statt falscher Angaben: nicht als Fehlversuch zählen, Ursache nur ins Protokoll
+		log.Printf("Active Directory: %v", err)
+		s.o.Audit.Write("login.fail", account, ip, map[string]string{"source": "ad", "reason": "server"})
+		http.Error(w, "Anmeldedienst nicht erreichbar", http.StatusBadGateway)
+		return
+	}
+	s.lim.Fail("ip:"+ip, userKey)
+	s.o.Audit.Write("login.fail", account, ip, map[string]string{"source": "ad", "reason": reason})
+	time.Sleep(failDelay)
+	http.Error(w, "Anmeldung fehlgeschlagen", http.StatusUnauthorized)
 }
 
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {

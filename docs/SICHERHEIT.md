@@ -90,6 +90,23 @@ Ist jemand angemeldet, hält der Dienst statt des Anmeldebildschirm-Agenten eine
 Jede ändernde Aktion steht im Audit-Log; Passwörter werden nie protokolliert. Das Audit-Log wird nach
 `audit_keep_days` bereinigt.
 
+## Anmeldung am Active Directory
+
+Unabhängig von der Domänenmitgliedschaft des Rechners, standardmäßig aus (`ad` in `config.json`, Seite
+„AD-Anmeldung“).
+
+| Thema | Umsetzung |
+|---|---|
+| Transport | nur LDAPS oder StartTLS, TLS ≥ 1.2, Zertifikat wird immer geprüft (eigene CA hinterlegbar); kein „ignorieren“ |
+| Kennwort | Bindung mit dem eigenen Konto, kein Dienstkonto, nichts wird gespeichert; leere Kennwörter werden vor der Verbindung abgewiesen |
+| LDAP-Injection | Filter werden als BER-Struktur gebaut, nie als Text; Kontonamen werden zusätzlich geprüft |
+| Rechte | zwei AD-Gruppen (Vollzugriff, nur Ansehen), verschachtelte Mitgliedschaften zählen; ohne Gruppe kein Zugang. Die primäre Gruppe zählt nicht |
+| Missbrauch | dieselbe Login-Sperre wie bei lokalen Konten, gleiche Fehlermeldung bei falschem Namen und Kennwort, Audit-Log |
+| Änderungen | beim Speichern enden andere AD-Sitzungen. Laufende Sitzungen prüfen das AD nicht erneut: ein im AD gesperrtes Konto behält seine Sitzung bis zum Ablauf (30 min Leerlauf, höchstens 12 h) oder bis sie beendet wird |
+
+AD-Sitzungen gelten nicht als Windows-Konto dieses Rechners: keine Anmeldung am Windows-Bildschirm mit den
+eingegebenen Daten und keine Kennwortänderung.
+
 ## Bekannte Grenzen
 
 - Terminal und Dateiverwaltung laufen mit den Rechten des Agent-Prozesses. In Phase 1 sind das die Rechte des Benutzers, unter dem der Agent läuft, und deshalb nur mit Rolle `admin` erreichbar. Ab Phase 2 läuft der Agent als SYSTEM, dann werden Terminal und Dateien mit dem Token des angemeldeten Windows-Kontos ausgeführt.

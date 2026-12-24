@@ -74,6 +74,7 @@ const NAV = [
   ] },
   { label: 'Sicherheit', icon: 'security', children: [
     { id: 'access', label: 'Zugriffssteuerung', need: 'admin' },
+    { id: 'adlogin', label: 'AD-Anmeldung', need: 'admin' },
     { id: 'lockout', label: 'IP-Adressen sperren', need: 'admin' },
     { id: 'ipfilter', label: 'IP-Filterung', need: 'admin' },
     { id: 'journal', label: 'remotelyOxygen-Protokoll', need: 'admin' },
@@ -166,6 +167,13 @@ async function showLogin(message) {
   try { m = await api('/auth/methods'); } catch (_) { /* Agent nicht erreichbar */ }
   $('login-password').classList.toggle('hidden', !m.password);
   $('login-sso').classList.toggle('hidden', !m.oidc);
+  $('login-target-row').classList.toggle('hidden', !(m.ad && m.ad.local));
+  $('login-password-text').textContent = m.ad ? 'Bitte geben Sie Benutzernamen und Kennwort ein.' : 'Bitte geben Sie den Benutzernamen und das Kennwort für diesen Computer ein.';
+  const target = $('login-target');
+  target.options[1].textContent = m.ad ? 'Domäne ' + m.ad.domain : 'Active Directory';
+  let last = '';
+  try { last = localStorage.getItem('oxy.login.target') || ''; } catch (_) { /* Speicher gesperrt */ }
+  target.value = m.ad && (last === 'ad' || !m.ad.local) ? 'ad' : 'local';
   if (m.oidc) {
     $('login-sso-legend').textContent = 'Single Sign-On · ' + m.oidc.name;
     $('login-sso-text').textContent = 'Mit Ihrem Konto bei ' + m.oidc.name + ' anmelden. Der Anmeldedienst bestätigt Ihre Identität gegenüber diesem Computer.';
@@ -181,7 +189,7 @@ $('login-more').addEventListener('click', () => {
 function login(user, password) {
   return fetch('/auth/login', {
     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ user, password }),
+    body: JSON.stringify({ user, password, ad: $('login-target').value === 'ad' }),
   });
 }
 
@@ -236,12 +244,14 @@ $('login-form').addEventListener('submit', async (e) => {
     $('login-pass').value = '';
     const r = await login(user, password);
     if (!r.ok) {
-      $('login-error').textContent = r.status === 429 ? 'Zu viele Fehlversuche. Bitte später erneut versuchen.' : 'Benutzername oder Kennwort ist falsch.';
+      $('login-error').textContent = r.status === 429 ? 'Zu viele Fehlversuche. Bitte später erneut versuchen.'
+        : r.status === 502 ? 'Der Domänencontroller ist nicht erreichbar.' : 'Benutzername oder Kennwort ist falsch.';
       $('login-error').classList.remove('hidden');
       return;
     }
     history.replaceState(null, '', '/#/dashboard');
-    credential.keep(user, password);
+    try { localStorage.setItem('oxy.login.target', $('login-target').value); } catch (_) { /* Speicher gesperrt */ }
+    if ($('login-target').value !== 'ad') credential.keep(user, password); // nur Windows-Konten für den Anmeldebildschirm
     await start();
   } finally {
     if (b) b.disabled = false;
@@ -387,7 +397,7 @@ const ACTIONS = {
   'admin.env': 'Umgebungsvariable geändert', 'admin.task': 'Geplante Aufgabe gesteuert', 'admin.message': 'Nachricht an Benutzer',
   'admin.priority': 'Priorität geändert', 'remote.clipboard.get': 'Zwischenablage gelesen', 'remote.clipboard.set': 'Zwischenablage gesetzt',
   'security.session.kill': 'Sitzung beendet', 'security.lockout': 'Sperrregeln geändert', 'security.unblock': 'Sperre aufgehoben',
-  'security.ipfilter': 'IP-Filter geändert', 'security.access': 'Zugriffssteuerung geändert', 'security.tls.upload': 'Zertifikat ersetzt',
+  'security.ipfilter': 'IP-Filter geändert', 'security.access': 'Zugriffssteuerung geändert', 'security.ad': 'AD-Anmeldung geändert', 'security.ad.test': 'AD-Anmeldung geprüft', 'security.tls.upload': 'Zertifikat ersetzt',
   'security.tls.regenerate': 'Zertifikat neu erzeugt', 'account.password': 'Kennwort geändert', 'account.password.fail': 'Kennwortänderung fehlgeschlagen',
   'settings.general': 'Einstellungen geändert', 'settings.update': 'Update-Einstellungen geändert', 'settings.portfwd': 'Portweiterleitung geändert',
   'settings.autoprio': 'Automatische Prioritäten geändert', 'settings.alerts': 'Meldungen geändert', 'settings.alerts.test': 'Testmeldung gesendet',
@@ -401,7 +411,7 @@ const DETAIL = {
   seconds: (v) => 'Dauer ' + fmtNum(Number(v)) + ' s',
   shell: (v) => 'Shell ' + v,
   viewOnly: (v) => (v === 'true' ? 'nur ansehen' : 'mit Eingabe'),
-  source: (v) => 'über ' + (v === 'windows' ? 'Windows-Konto' : v === 'oidc' ? 'Single Sign-On' : v),
+  source: (v) => 'über ' + (v === 'windows' ? 'Windows-Konto' : v === 'oidc' ? 'Single Sign-On' : v === 'ad' ? 'Active Directory' : v),
   path: (v) => v, from: (v) => 'von ' + v, to: (v) => 'nach ' + v,
   bytes: (v) => fmtBytes(Number(v)), resumed_at: (v) => 'fortgesetzt ab ' + fmtBytes(Number(v)),
   recursive: (v) => (v === 'true' ? 'mit Inhalt' : ''), trash: (v) => (v === 'true' ? 'in den Papierkorb' : ''),

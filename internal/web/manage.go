@@ -53,6 +53,9 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 	a("POST", "/api/security/unblock", s.secUnblock)
 	a("GET", "/api/security/ipfilter", s.secIPFilter)
 	a("POST", "/api/security/ipfilter", s.secIPFilterSet)
+	a("GET", "/api/security/ad", s.secAD)
+	a("POST", "/api/security/ad", s.secADSet)
+	a("POST", "/api/security/ad/test", s.secADTest)
 	a("GET", "/api/security/access", s.secAccess)
 	a("POST", "/api/security/access", s.secAccessSet)
 	a("GET", "/api/security/tls", s.secTLS)
@@ -259,6 +262,9 @@ func (s *Server) secAccessSet(w http.ResponseWriter, r *http.Request, sess *auth
 	role := auth.RoleForSIDs(req.Rules, sess.Groups)
 	if sess.Source == "oidc" {
 		role = auth.RoleForGroups(req.Rules, sess.Groups)
+	}
+	if sess.Source == "ad" { // AD-Rechte kommen aus den AD-Gruppen, nicht aus diesen Regeln
+		role = sess.Role
 	}
 	if role != config.RoleAdmin {
 		http.Error(w, "Mit diesen Regeln hätten Sie selbst keinen Admin-Zugriff mehr.", http.StatusConflict)

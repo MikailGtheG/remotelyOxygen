@@ -33,6 +33,36 @@ function accessView(main) {
   load();
 }
 
+function adView(main) {
+  const p = page(main, 'AD-Anmeldung', { sub: 'Konten eines Active Directory für remotelyOxygen zulassen – auch wenn der Rechner nicht in der Domäne ist' });
+  const box = h('section', { class: 'panel' });
+  p.append(box, note('Die Verbindung ist immer verschlüsselt und das Zertifikat wird geprüft. Konten dieses Computers funktionieren daneben weiter. Die primäre Gruppe (meist „Domänen-Benutzer“) zählt nicht als Mitgliedschaft.'));
+  api('/api/security/ad').then((d) => {
+    const on = check(!!d.enabled, 'Anmeldung am Active Directory zulassen');
+    const server = input(d.server || '', { spellcheck: 'false', placeholder: 'dc01.firma.local' });
+    const domain = input(d.domain || '', { spellcheck: 'false', placeholder: 'firma.local' });
+    const mode = select([['ldaps', 'LDAPS (Port 636)'], ['starttls', 'StartTLS (Port 389)']], d.starttls ? 'starttls' : 'ldaps');
+    const base = input(d.base_dn || '', { spellcheck: 'false', placeholder: 'DC=firma,DC=local' });
+    const admins = input(d.admin_group || '', { spellcheck: 'false', placeholder: 'Oxygen-Admins' });
+    const viewers = input(d.view_group || '', { spellcheck: 'false', placeholder: 'Oxygen-Ansicht' });
+    const ca = h('textarea', { rows: '5', spellcheck: 'false', placeholder: '-----BEGIN CERTIFICATE-----' });
+    ca.value = d.ca_cert || '';
+    const settings = () => ({ enabled: on.box.checked, server: server.value, domain: domain.value, starttls: mode.value === 'starttls', base_dn: base.value,
+      admin_group: admins.value, view_group: viewers.value, ca_cert: ca.value });
+    async function test() {
+      const u = input('', { spellcheck: 'false', autocomplete: 'off' }), pw = input('', { type: 'password', autocomplete: 'off' });
+      if (!(await dialogForm('Anmeldung prüfen', [['Benutzername', u], ['Kennwort', pw, 'Wird nur für diese Prüfung verwendet und nicht gespeichert']], 'Prüfen'))) return;
+      const r = await post('/api/security/ad/test', { settings: settings(), user: u.value, password: pw.value });
+      if (r) toast(r.role ? r.name + ': ' + ROLE[r.role] : r.name + ': angemeldet, aber in keiner der beiden Gruppen', !r.role);
+    }
+    box.replaceChildren(form([['', on.el], ['Domänencontroller', server, 'Name wie im Zertifikat, optional mit Port'], ['Domäne', domain], ['Verschlüsselung', mode],
+      ['Suchbereich (Base-DN)', base, 'Leer = gesamte Domäne'], ['Gruppe mit Vollzugriff', admins, 'Gruppenname oder DN; Untergruppen zählen mit'], ['Gruppe nur ansehen', viewers],
+      ['CA-Zertifikat (PEM)', ca, 'Nur bei eigener Zertifizierungsstelle, die dieser Rechner nicht kennt']]),
+    h('div', { class: 'bar' }, tool('check', 'Anmeldung prüfen …', test), h('span', { class: 'grow' }),
+      tool('save', 'Speichern', () => post('/api/security/ad', settings(), 'AD-Anmeldung gespeichert'), { primary: true })));
+  }).catch(handleError);
+}
+
 function lockoutView(main) {
   const p = page(main, 'IP-Adressen sperren', { sub: 'Sperre nach wiederholt fehlgeschlagenen Anmeldungen' });
   const box = h('section', { class: 'panel' });
@@ -94,7 +124,7 @@ function tlsView(main) {
 function passwordView(main) {
   const p = page(main, 'Windows-Kennwort', { sub: 'Kennwort Ihres eigenen Windows-Kontos ändern' });
   if (!state.me || state.me.source !== 'windows') {
-    p.append(note('Sie sind über Single Sign-On angemeldet. Ihr Kennwort ändern Sie beim Anmeldedienst.'));
+    p.append(note(state.me && state.me.source === 'ad' ? 'Sie sind über das Active Directory angemeldet. Ihr Kennwort ändern Sie dort.' : 'Sie sind über Single Sign-On angemeldet. Ihr Kennwort ändern Sie beim Anmeldedienst.'));
     return;
   }
   const o = input('', { type: 'password', autocomplete: 'current-password' }), a = input('', { type: 'password', autocomplete: 'new-password' }), b = input('', { type: 'password', autocomplete: 'new-password' });
@@ -108,7 +138,7 @@ function passwordView(main) {
 function sessionsView(main) {
   const p = page(main, 'Aktive Sitzungen', { sub: 'Wer gerade bei remotelyOxygen angemeldet ist' });
   let self = '';
-  const SRC = { windows: 'Windows-Konto', oidc: 'Single Sign-On', invite: 'Einladung' };
+  const SRC = { windows: 'Windows-Konto', oidc: 'Single Sign-On', ad: 'Active Directory', invite: 'Einladung' };
   const t = table({ columns: [
     { key: 'name', label: 'Benutzer', render: (s) => h('span', { class: 'two' }, h('b', {}, s.name + (s.key === self ? ' (Sie)' : '')), h('span', { class: 'muted' }, (SRC[s.source] || s.source) + ' · ' + (ROLE[s.role] || s.role))) },
     { key: 'ip', label: 'Adresse', width: 'l', cls: 'mono' }, { key: 'agent', label: 'Browser', width: 'l' },
@@ -172,7 +202,7 @@ function dialogView(main) {
 }
 
 export const securityViews = {
-  access: accessView, lockout: lockoutView, ipfilter: ipfilterView, tls: tlsView, password: passwordView, sessions: sessionsView,
+  access: accessView, adlogin: adView, lockout: lockoutView, ipfilter: ipfilterView, tls: tlsView, password: passwordView, sessions: sessionsView,
   share: shareView, dialog: dialogView,
 };
 export { icon };
